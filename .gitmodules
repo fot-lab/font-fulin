@@ -1,0 +1,28 @@
+[submodule "external/Alegreya"]
+	path = external/Alegreya
+	url = ../Alegreya.git
+	shallow = true
+[submodule "external/zhuque"]
+	path = external/zhuque
+	url = ../zhuque.git
+	shallow = true
+[submodule "external/Gowun-Batang"]
+	path = external/Gowun-Batang
+	url = ../Gowun-Batang.git
+	shallow = true
+[submodule "external/Chillkai"]
+	path = external/Chillkai
+	url = ../Chillkai.git
+	shallow = true
+[submodule "external/Cooper"]
+	path = external/Cooper
+	url = ../Cooper.git
+	shallow = true
+[submodule "external/fontmake"]
+	path = external/fontmake
+	url = ../fontmake.git
+	shallow = true
+[submodule "external/glyphsLib"]
+	path = external/glyphsLib
+	url = ../glyphsLib.git
+	shallow = true
