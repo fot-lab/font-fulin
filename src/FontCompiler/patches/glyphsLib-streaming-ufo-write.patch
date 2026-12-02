@@ -1,0 +1,476 @@
+diff --git a/Lib/glyphsLib/builder/builders.py b/Lib/glyphsLib/builder/builders.py
+index a3c1695a..ec7b9fcb 100644
+--- a/Lib/glyphsLib/builder/builders.py
++++ b/Lib/glyphsLib/builder/builders.py
+@@ -15,6 +15,7 @@
+ 
+ from collections import OrderedDict, defaultdict
+ import os
++import plistlib
+ from textwrap import dedent
+ from typing import Dict
+ 
+@@ -27,6 +28,7 @@ from .constants import (
+     BRACKET_GLYPH_RE,
+     FONT_CUSTOM_PARAM_PREFIX,
+     UFO2FT_EMPTY_NOT_SPARSE_KEY,
++    UFO2FT_COLOR_LAYER_MAPPING_KEY,
+ )
+ from .axes import (
+     WEIGHT_AXIS_DEF,
+@@ -36,6 +38,7 @@ from .axes import (
+     get_regular_master,
+ )
+ from glyphsLib.util import LoggerMixin, _DeprecatedArgument
++from .features import _is_ignorable_anchor, categories_from_records
+ 
+ 
+ class UFOBuilder(LoggerMixin):
+@@ -57,6 +60,9 @@ class UFOBuilder(LoggerMixin):
+         expand_includes=False,
+         minimal=False,
+         glyph_data=None,
++        stream_ufo_dir=None,
++        stream_glyph_index=None,
++        stream_glyph_meta=None,
+     ):
+         """Create a builder that goes from Glyphs to UFO + designspace.
+ 
+@@ -93,6 +99,12 @@ class UFOBuilder(LoggerMixin):
+         minimal -- If True, it is assumed that the UFOs will only be used in font
+                    production, and unnecessary steps will be skipped.
+         glyph_data -- A list of GlyphData.
++        stream_ufo_dir -- If set (and minimal=True, single master, ufoLib2), each
++                   master UFO's glyphs are written out to
++                   ``<stream_ufo_dir>/<master_id>/glyphs`` as soon as they are
++                   converted, then evicted from memory. The remaining font-level
++                   data is written later by an in-place ufoLib2 save; the staged
++                   directory is recorded on the UFO as ``_streamed_glyphs_dir``.
+         """
+         self.font = font
+ 
+@@ -132,6 +144,29 @@ class UFOBuilder(LoggerMixin):
+         # indexed by master ID, the same order as masters in the source GSFont.
+         self._sources = OrderedDict()
+ 
++        # Streaming UFO glyph writes (see __init__ docstring).
++        self._stream_ufo_dir = stream_ufo_dir
++        self._stream_glyph_sets = {}
++        self._stream_categories = {}
++        self._stream_color_layer_mapping_seen = False
++        # Pipeline mode: font.glyphs stays empty; glyphs are built on demand
++        # from the .glyph files listed in stream_glyph_index and released after
++        # conversion. stream_glyph_meta carries the scalar records that replace
++        # every full-tree pre-pass.
++        self._stream_glyph_index = stream_glyph_index
++        self._stream_glyph_meta = stream_glyph_meta
++        self._stream_done_anchors = {}
++        self._stream_cache_limit = int(__import__("os").environ.get("STREAM_CACHE_LIMIT", "2048"))
++        self._stream_glyph_parser = None
++        if stream_glyph_index is not None:
++            if stream_ufo_dir is None or not minimal:
++                raise NotImplementedError(
++                    "stream_glyph_index requires streaming mode (stream_ufo_dir) "
++                    "and minimal=True"
++                )
++            self._stream_glyph_paths = dict(stream_glyph_index)
++            self._stream_propagate_anchors_pending = True
++
+         # Map Glyphs layer IDs to UFO layer names.
+         self._layer_map = {}
+ 
+@@ -196,6 +231,9 @@ class UFOBuilder(LoggerMixin):
+         if glyph_data is not None and not isinstance(glyph_data, glyphdata.GlyphData):
+             glyph_data = glyphdata.GlyphData.from_files(*glyph_data)
+         self.glyphdata = glyph_data
++        if getattr(self, "_stream_propagate_anchors_pending", False):
++            self._stream_propagate_anchors()
++            self._stream_propagate_anchors_pending = False
+ 
+     def _is_vertical(self):
+         # Check for vhea custom parameters at font or master level.
+@@ -219,6 +257,9 @@ class UFOBuilder(LoggerMixin):
+             return True
+ 
+         # Check for glyph-level vertical attributes
++        if self._stream_glyph_index is not None:
++            # font-fulin patch: metadata record replaces the full-tree scan.
++            return self._stream_glyph_meta["vert"]
+         master_ids = {m.id for m in self.font.masters}
+         for glyph in self.font.glyphs:
+             for layer in glyph.layers:
+@@ -255,7 +296,8 @@ class UFOBuilder(LoggerMixin):
+ 
+             # Color layer mapping is stored using layer IDs, we now rewrite it
+             # to use the final UFO layer names.
+-            self.to_ufo_color_layer_names(master, ufo)  # .layers
++            if self._stream_ufo_dir is None or self._stream_color_layer_mapping_seen:
++                self.to_ufo_color_layer_names(master, ufo)  # .layers
+ 
+             # to_ufo_custom_params may apply "Replace Features" or "Replace Prefix"
+             # parameters so it requires UFOs have their features set first; at the
+@@ -278,7 +320,8 @@ class UFOBuilder(LoggerMixin):
+ 
+         self.to_ufo_groups()  # .groups
+         self.to_ufo_kerning()  # .kerning
+-        self.mark_empty_master_glyphs()
++        if self._stream_ufo_dir is None:
++            self.mark_empty_master_glyphs()
+ 
+         for source in self._sources.values():
+             yield source.font
+@@ -295,18 +338,47 @@ class UFOBuilder(LoggerMixin):
+         supplementary_layer_data = []
+ 
+         # Generate the main (master) layers first.
+-        for glyph in self.font.glyphs:
+-            for layer in glyph.layers.values():
+-                if layer.associatedMasterId != layer.layerId:
+-                    # The layer is not the main layer of a master
+-                    # Store all layers, even the invalid ones, and just skip
+-                    # them and print a warning below.
+-                    supplementary_layer_data.append((glyph, layer))
+-                    continue
+-
+-                ufo_layer = self.to_ufo_layer(glyph, layer)  # .layers
+-                ufo_glyph = ufo_layer.newGlyph(glyph.name)
+-                self.to_ufo_glyph(ufo_glyph, layer, glyph)  # .glyph
++        if self._stream_glyph_index is not None:
++            # font-fulin patch: pipeline mode — the GS tree is never built.
++            # One glyph at a time: parse from its .glyph file, inject the
++            # anchor state computed by streaming propagation, convert, write
++            # to disk, release. Same-glyph lookups (metricsSource, ...) work
++            # through a one-glyph window on font._glyphs.
++            for name, path in self._stream_glyph_index:
++                glyph = self._stream_build_glyph(name)
++                self.font._glyphs = [glyph]
++                self.font._glyph_name_index = None
++                self.font._glyph_unicode_index = None
++                for layer in glyph.layers.values():
++                    if layer.associatedMasterId != layer.layerId:
++                        # The layer is not the main layer of a master
++                        # Store all layers, even the invalid ones, and just
++                        # skip them and print a warning below.
++                        supplementary_layer_data.append((glyph, layer))
++                        continue
++
++                    ufo_layer = self.to_ufo_layer(glyph, layer)  # .layers
++                    ufo_glyph = ufo_layer.newGlyph(glyph.name)
++                    self.to_ufo_glyph(ufo_glyph, layer, glyph)  # .glyph
++                    self._stream_write_glyph(glyph, layer, ufo_layer, ufo_glyph)
++                self.font._glyphs = []
++                self.font._glyph_name_index = None
++                self.font._glyph_unicode_index = None
++        else:
++            for glyph in self.font.glyphs:
++                for layer in glyph.layers.values():
++                    if layer.associatedMasterId != layer.layerId:
++                        # The layer is not the main layer of a master
++                        # Store all layers, even the invalid ones, and just skip
++                        # them and print a warning below.
++                        supplementary_layer_data.append((glyph, layer))
++                        continue
++
++                    ufo_layer = self.to_ufo_layer(glyph, layer)  # .layers
++                    ufo_glyph = ufo_layer.newGlyph(glyph.name)
++                    self.to_ufo_glyph(ufo_glyph, layer, glyph)  # .glyph
++                    if self._stream_ufo_dir is not None:
++                        self._stream_write_glyph(glyph, layer, ufo_layer, ufo_glyph)
+ 
+         # And sublayers (brace, bracket, ...) second.
+         for glyph, layer in supplementary_layer_data:
+@@ -359,10 +431,171 @@ class UFOBuilder(LoggerMixin):
+                     )
+                 continue
+             else:
++                if self._stream_ufo_dir is not None:
++                    raise NotImplementedError(
++                        "stream_ufo_dir does not support supplementary layers"
++                    )
+                 ufo_layer = self.to_ufo_layer(glyph, layer)  # .layers
+                 ufo_glyph = ufo_layer.newGlyph(glyph.name)
+                 self.to_ufo_glyph(ufo_glyph, layer, layer.parent)  # .glyph
+ 
++        if self._stream_ufo_dir is not None:
++            self._stream_finalize()
++
++    def _stream_write_glyph(self, glyph, layer, ufo_layer, ufo_glyph):
++        """Write one converted UFO glyph to disk and evict it from memory."""
++        from ufoLib2.objects.layer import _GLYPH_NOT_LOADED, _fetch_glyph_identifiers
++        from ufoLib2.objects.misc import _prune_object_libs
++
++        master_id = layer.associatedMasterId or layer.layerId
++
++        # Collect the data needed to compute GDEF categories without
++        # re-reading the glyphs from disk later.
++        category_key = GLYPHLIB_PREFIX + "category"
++        subCategory_key = GLYPHLIB_PREFIX + "subCategory"
++        has_attaching_anchor = any(
++            anchor.name
++            and not anchor.name.startswith("_")
++            and not _is_ignorable_anchor(anchor.name)
++            for anchor in ufo_glyph.anchors
++        )
++        self._stream_categories.setdefault(master_id, []).append(
++            (
++                ufo_glyph.name,
++                tuple(ufo_glyph.unicodes),
++                ufo_glyph.lib.get(category_key),
++                ufo_glyph.lib.get(subCategory_key),
++                has_attaching_anchor,
++            )
++        )
++        if UFO2FT_COLOR_LAYER_MAPPING_KEY in ufo_glyph.lib:
++            self._stream_color_layer_mapping_seen = True
++
++        staged = self._stream_glyph_sets.get(master_id)
++        if staged is None:
++            staged_root = os.path.join(self._stream_ufo_dir, master_id)
++            glyphs_dir = os.path.join(staged_root, "glyphs")
++            os.makedirs(glyphs_dir, exist_ok=True)
++            # A minimal metainfo.plist so the later in-place ufoLib2 save
++            # accepts the directory as an existing UFO.
++            with open(os.path.join(staged_root, "metainfo.plist"), "wb") as fh:
++                plistlib.dump(
++                    {"creator": "glyphsLib (streaming)", "formatVersion": 3}, fh
++                )
++            with open(os.path.join(staged_root, "layercontents.plist"), "wb") as fh:
++                plistlib.dump([["public.default", "glyphs"]], fh)
++            from fontTools.ufoLib.glifLib import GlyphSet
++
++            staged = (GlyphSet(glyphs_dir), staged_root, glyphs_dir)
++            self._stream_glyph_sets[master_id] = staged
++        glyph_set, _, _ = staged
++
++        _prune_object_libs(ufo_glyph.lib, _fetch_glyph_identifiers(ufo_glyph))
++        glyph_set.writeGlyph(
++            ufo_glyph.name, glyphObject=ufo_glyph, drawPointsFunc=ufo_glyph.drawPoints
++        )
++        ufo_layer._glyphs[ufo_glyph.name] = _GLYPH_NOT_LOADED
++
++    def _stream_finalize(self):
++        """Finish streaming: write contents.plist, compute GDEF categories and
++        record the staged directory on each master UFO for the later save."""
++        if not self.minimal:
++            raise NotImplementedError("stream_ufo_dir requires minimal=True")
++        if self.bracket_layers:
++            raise NotImplementedError("stream_ufo_dir does not support bracket layers")
++        if self._stream_color_layer_mapping_seen:
++            raise NotImplementedError(
++                "stream_ufo_dir does not support color layer mappings"
++            )
++        for master_id, (glyph_set, staged_root, _) in self._stream_glyph_sets.items():
++            glyph_set.writeContents()
++        # Record staged directories for the later save; ufoLib2 Font is an
++        # attrs slots class, so attach the mapping to the designspace object.
++        self._designspace._glyphsLib_streamed_dirs = {
++            id(self._sources[master_id].font): os.path.join(staged_root, "glyphs")
++            for master_id, (_, staged_root, _) in self._stream_glyph_sets.items()
++        }
++        # GDEF categories must not require the glyphs anymore.
++        for master_id, records in self._stream_categories.items():
++            self._stream_categories[master_id] = categories_from_records(records)
++
++    # --- font-fulin patch: pipeline mode (no full GS tree in memory) --------
++
++    def _stream_build_glyph(self, name):
++        """Build one GSGlyph on demand from its .glyph file.
++
++        Injects the anchor state computed by streaming anchor propagation for
++        composite glyphs, mirroring the write-back step of
++        propagate_all_anchors_impl.
++        """
++        from glyphsLib.parser import parse_glyph_file
++
++        glyph = parse_glyph_file(
++            self._stream_glyph_paths[name], self.font, self._stream_glyph_parser
++        )
++        anchors_state = self._stream_done_anchors.get(name)
++        if anchors_state and self._stream_glyph_meta["components"].get(name):
++            for layer_id, layer_anchors in anchors_state.items():
++                layer = glyph.layers[layer_id]
++                if layer is not None:
++                    layer.anchors = list(layer_anchors)
++        return glyph
++
++    def _stream_propagate_anchors(self):
++        """Anchor propagation without the full GS tree (font-fulin patch).
++
++        Replicates propagate_all_anchors_impl's driver loop, replacing the
++        all-glyphs dict with a lazy on-demand glyph map; the depth order is
++        computed from the metadata scan (component names only). Computed
++        anchor states accumulate in ``self._stream_done_anchors`` and are
++        injected into glyphs at conversion time.
++        """
++        from glyphsLib.parser import Parser
++        from .transformations.propagate_anchors import (
++            _get_design_space_info,
++            _get_layer_location,
++            _interesting_layers,
++            anchors_traversing_components,
++        )
++
++        meta = self._stream_glyph_meta
++        if meta["smart"]:
++            raise NotImplementedError(
++                "streaming pipeline does not support smart components"
++            )
++        done_anchors = self._stream_done_anchors
++        glyphs = _LazyGlyphsMap(
++            self.font, self._stream_glyph_paths, meta, done_anchors,
++            cache_limit=self._stream_cache_limit,
++        )
++        self._stream_glyph_parser = glyphs.parser
++        num_base_glyphs: dict = {}
++        master_locations, axes_triples = _get_design_space_info(self.font)
++        layer_locations: dict = {}
++        variation_model_cache: dict = {}
++
++        for name in _depth_sorted_names_from_meta(meta):
++            glyph = glyphs[name]
++            for layer in _interesting_layers(glyph):
++                loc = _get_layer_location(layer, master_locations)
++                if loc is not None:
++                    layer_locations[layer.layerId] = loc
++                anchors = anchors_traversing_components(
++                    glyph,
++                    layer,
++                    glyphs,
++                    done_anchors,
++                    num_base_glyphs,
++                    self.glyphdata,
++                    layer_locations=layer_locations,
++                    axes_triples=axes_triples,
++                    variation_model_cache=variation_model_cache,
++                )
++                done_anchors.setdefault(name, {})[layer.layerId] = anchors
++        glyphs.clear()
++
++    # --- end pipeline patch -------------------------------------------------
++
+     @property
+     def designspace(self):
+         """Get a designspace Document instance that links the masters together
+@@ -807,3 +1040,122 @@ def _sorted_backgrounds_last(ufo_layers):
+     return sorted(
+         ufo_layers, key=lambda layer: 1 if layer.name.endswith(".background") else 0
+     )
++
++
++# --- font-fulin patch: pipeline helpers -----------------------------------
++
++
++def _depth_sorted_names_from_meta(meta):
++    """Name-level replica of depth_sorted_composite_glyphs.
++
++    Mirrors compute_max_component_depths() using the component-name records
++    from the metadata scan instead of GS objects, so no glyph tree is needed.
++    """
++    from collections import deque
++    from math import isinf
++
++    components = meta["components"]
++    depths = {}
++    waiting_for_components = {}
++    queue = deque()
++    for name, comps in components.items():
++        if comps:
++            queue.append(name)
++        else:
++            depths[name] = 0
++
++    while queue:
++        name = queue.popleft()
++        comp_names = {c for c in components.get(name, ()) if c in components}
++        if all(comp in depths for comp in comp_names):
++            depths[name] = max((depths[c] for c in comp_names), default=-1) + 1
++            waiting_for_components.pop(name, None)
++        else:
++            last_queue_len = waiting_for_components.get(name)
++            waiting_for_components[name] = len(queue)
++            if last_queue_len != len(queue):
++                queue.append(name)
++            else:
++                depths[name] = float("inf")
++                waiting_for_components.pop(name, None)
++                import logging
++
++                logging.getLogger(__name__).warning(
++                    "glyph '%s' has cyclical components", name
++                )
++
++    by_depth = sorted(
++        (depth, name) for name, depth in depths.items() if not isinf(depth)
++    )
++
++    # font-fulin patch: only composites and their transitive component bases
++    # participate in anchor propagation; simple glyphs that nothing references
++    # need no anchor computation, so skip parsing them entirely.
++    needed = set()
++    work = [name for name, comps in components.items() if comps]
++    while work:
++        name = work.pop()
++        if name in needed:
++            continue
++        needed.add(name)
++        work.extend(components.get(name, ()))
++    needed.update(c for comps in components.values() for c in comps)
++    return [name for _, name in by_depth if name in needed]
++
++
++class _LazyGlyphsMap(dict):
++    """Mapping name -> GSGlyph built on demand from .glyph files.
++
++    Used by streaming anchor propagation in place of the full-tree glyphs
++    dict. Parsed glyphs are injected with any anchor state already computed
++    for them (composites only, mirroring the write-back step of
++    propagate_all_anchors_impl) and kept in a bounded LRU cache.
++    """
++
++    def __init__(self, font, glyph_paths, meta, done_anchors, cache_limit=256):
++        super().__init__()
++        from glyphsLib.parser import Parser
++
++        self._font = font
++        self._paths = glyph_paths
++        self._meta = meta
++        self._done = done_anchors
++        self._limit = cache_limit
++        self._composites = {
++            name for name, comps in meta["components"].items() if comps
++        }
++        self.parser = Parser(current_type=font.__class__)
++        # sync format_version with the shell font's parsed value
++        self.parser.format_version = font.format_version
++
++    def _build(self, name):
++        from glyphsLib.parser import parse_glyph_file
++
++        glyph = parse_glyph_file(self._paths[name], self._font, self.parser)
++        anchors_state = self._done.get(name)
++        if anchors_state and name in self._composites:
++            for layer_id, layer_anchors in anchors_state.items():
++                layer = glyph.layers[layer_id]
++                if layer is not None:
++                    layer.anchors = list(layer_anchors)
++        return glyph
++
++    def __missing__(self, name):
++        glyph = self._build(name)
++        self[name] = glyph
++        if len(self) > self._limit:
++            # evict the least-recently built entry (dict keeps insertion order)
++            for key in list(self.keys()):
++                if len(self) <= self._limit:
++                    break
++                self.pop(key, None)
++        return glyph
++
++    def get(self, name, default=None):
++        try:
++            return self[name]
++        except KeyError:
++            return default
++
++    def __contains__(self, name):
++        return name in self._paths or super().__contains__(name)

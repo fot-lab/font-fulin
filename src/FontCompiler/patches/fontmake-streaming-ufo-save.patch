@@ -1,0 +1,116 @@
+diff --git a/Lib/fontmake/font_project.py b/Lib/fontmake/font_project.py
+index b4ca4f6..11c42ca 100644
+--- a/Lib/fontmake/font_project.py
++++ b/Lib/fontmake/font_project.py
+@@ -260,9 +260,30 @@ class FontProject:
+             Path(path).with_suffix(UFO_STRUCTURE_EXTENSIONS[ufo_structure])
+         )
+ 
+-    def save_ufo_as(self, font, path, ufo_structure="package", indent_json=False):
++    def save_ufo_as(
++        self, font, path, ufo_structure="package", indent_json=False,
++        streamed_glyphs_dir=None,
++    ):
+         try:
+             path = _ensure_parent_dir(path)
++            if streamed_glyphs_dir is not None and ufo_structure == "package":
++                # Glyphs were already written out while converting (see
++                # glyphsLib stream_ufo_dir); do an in-place save of the
++                # remaining font-level data, then move the staged UFO to
++                # its final location.
++                ufo_root = os.path.dirname(streamed_glyphs_dir)
++                font._path = ufo_root
++                font.save(
++                    path=None,
++                    overwrite=False,
++                    validate=self.validate_ufo,
++                    structure="package",
++                )
++                if os.path.exists(path):
++                    shutil.rmtree(path)
++                os.makedirs(os.path.dirname(path), exist_ok=True)
++                shutil.move(ufo_root, path)
++                return
+             if ufo_structure == "json":
+                 with open(path, "wb") as f:
+                     # pylint: disable=no-member
+@@ -298,6 +319,7 @@ class FontProject:
+         indent_json=False,
+         glyph_data=None,
+         save_ufos=True,
++        stream_ufo_dir=None,
+     ):
+         """Build UFOs and designspace from Glyphs source."""
+         import glyphsLib
+@@ -324,10 +346,33 @@ class FontProject:
+                 glyphs_path,
+             ) from e
+ 
+-        try:
+-            font = glyphsLib.load(glyphs_path)
+-        except Exception as e:
+-            raise FontmakeError("Loading Glyphs file failed", glyphs_path) from e
++        stream_root = None
++        if stream_ufo_dir is not None and ufo_structure == "package":
++            # Stage streamed glyphs under <stream_ufo_dir>/<master_id>/; each
++            # staged UFO is moved to its final path after the in-place save.
++            stream_root = os.path.join(stream_ufo_dir, ".streaming")
++            os.makedirs(stream_root, exist_ok=True)
++
++        stream_glyph_index = None
++        stream_glyph_meta = None
++        if stream_root is not None:
++            # font-fulin patch: pipeline mode — load only the font shell plus
++            # scalar metadata; glyphs are built on demand during conversion.
++            from glyphsLib.parser import load_glyphspackage_pipeline
++
++            try:
++                font, stream_glyph_index, stream_glyph_meta = (
++                    load_glyphspackage_pipeline(glyphs_path)
++                )
++            except Exception as e:
++                raise FontmakeError(
++                    "Loading Glyphs file (pipeline mode) failed", glyphs_path
++                ) from e
++        else:
++            try:
++                font = glyphsLib.load(glyphs_path)
++            except Exception as e:
++                raise FontmakeError("Loading Glyphs file failed", glyphs_path) from e
+ 
+         designspace = glyphsLib.to_designspace(
+             font,
+@@ -339,11 +384,15 @@ class FontProject:
+             store_editor_state=False,
+             minimal=True,
+             glyph_data=glyph_data,
++            stream_ufo_dir=stream_root,
++            stream_glyph_index=stream_glyph_index,
++            stream_glyph_meta=stream_glyph_meta,
+         )
+ 
+         masters = {}
+         # multiple sources can have the same font/filename (but different layer),
+         # we want to save a font only once
++        streamed_dirs = getattr(designspace, "_glyphsLib_streamed_dirs", {})
+         for source in designspace.sources:
+             ufo_path = self._fix_ufo_path(
+                 os.path.join(master_dir, source.filename), ufo_structure
+@@ -373,7 +422,16 @@ class FontProject:
+         if save_ufos:
+             for ufo_path, ufo in masters.items():
+                 logger.info("Saving %s", ufo_path)
+-                self.save_ufo_as(ufo, ufo_path, ufo_structure, indent_json)
++                self.save_ufo_as(
++                    ufo,
++                    ufo_path,
++                    ufo_structure,
++                    indent_json,
++                    streamed_glyphs_dir=streamed_dirs.get(id(ufo)),
++                )
++
++        if stream_root is not None:
++            shutil.rmtree(stream_root, ignore_errors=True)
+ 
+         return designspace
+ 

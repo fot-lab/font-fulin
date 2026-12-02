@@ -1,0 +1,379 @@
+diff --git a/Lib/glyphsLib/builder/__init__.py b/Lib/glyphsLib/builder/__init__.py
+index e05667a4..b923fcd9 100644
+--- a/Lib/glyphsLib/builder/__init__.py
++++ b/Lib/glyphsLib/builder/__init__.py
+@@ -107,6 +107,9 @@ def to_designspace(
+     minimal=False,
+     glyph_data=None,
+     preserve_original=False,
++    stream_ufo_dir=None,
++    stream_glyph_index=None,
++    stream_glyph_meta=None,
+ ):
+     """Take a GSFont object and convert it into a Designspace Document + UFOS.
+     The UFOs are available as the attribute `font` of each SourceDescriptor of
+@@ -158,6 +161,9 @@ def to_designspace(
+         expand_includes=expand_includes,
+         minimal=minimal,
+         glyph_data=glyph_data,
++        stream_ufo_dir=stream_ufo_dir,
++        stream_glyph_index=stream_glyph_index,
++        stream_glyph_meta=stream_glyph_meta,
+     )
+     return builder.designspace
+ 
+diff --git a/Lib/glyphsLib/builder/color_layers.py b/Lib/glyphsLib/builder/color_layers.py
+index b0188cf2..296b6f48 100644
+--- a/Lib/glyphsLib/builder/color_layers.py
++++ b/Lib/glyphsLib/builder/color_layers.py
+@@ -82,6 +82,23 @@ def warn_incompatible_color_palette_layers(builder):
+     """
+     if len(builder.font.masters) < 2:
+         return
++    if getattr(builder, "_stream_glyph_index", None) is not None:
++        # font-fulin patch: metadata records replace the full-tree scan.
++        palette = builder._stream_glyph_meta["palette"]
++        for glyph_name, per_master in palette.items():
++            indices = {
++                master.name: per_master.get(master.id, [])
++                for master in builder.font.masters
++            }
++            if len({tuple(v) for v in indices.values()}) > 1:
++                builder.logger.warning(
++                    "%s: Glyph %s: color palette layers are not compatible between "
++                    "masters (palette indices per master: %s)",
++                    builder.font.familyName,
++                    glyph_name,
++                    ", ".join(f"{name}: {v}" for name, v in indices.items()),
++                )
++        return
+     for glyph in builder.font.glyphs:
+         indices = {
+             master.name: [
+diff --git a/Lib/glyphsLib/builder/components.py b/Lib/glyphsLib/builder/components.py
+index 258fce07..7a0c99c3 100644
+--- a/Lib/glyphsLib/builder/components.py
++++ b/Lib/glyphsLib/builder/components.py
+@@ -65,7 +65,15 @@ def to_ufo_components(self, ufo_glyph, layer):
+         # if so) or changing the representation format (in which case we leave it
+         # as a component and save the smart component values).
+         # See https://github.com/googlefonts/glyphsLib/pull/822
+-        if component.component and component.component.smartComponentAxes:
++        if getattr(self, "_stream_glyph_index", None) is not None:
++            # font-fulin patch: font.glyphs is empty in pipeline mode; the
++            # metadata scan records which glyphs are smart components.
++            if component.name in self._stream_glyph_meta["smart"]:
++                raise NotImplementedError(
++                    "streaming pipeline does not support smart components"
++                )
++            pen.addComponent(component_name, component.transform)
++        elif component.component and component.component.smartComponentAxes:
+             instantiate_smart_component(self, layer, component, pen)
+         else:
+             pen.addComponent(component_name, component.transform)
+diff --git a/Lib/glyphsLib/builder/features.py b/Lib/glyphsLib/builder/features.py
+index b10ecbda..41d75ead 100644
+--- a/Lib/glyphsLib/builder/features.py
++++ b/Lib/glyphsLib/builder/features.py
+@@ -65,6 +65,12 @@ def to_ufo_master_features(self, ufo, master):
+             master=master,
+             expand_includes=self.expand_includes,
+             minimal=self.minimal,
++            categories_hint=self._stream_categories.get(master.id),
++            glyph_names_hint=(
++                {name for name, _ in self._stream_glyph_index}
++                if getattr(self, "_stream_glyph_index", None) is not None
++                else None
++            ),
+         )
+ 
+ 
+@@ -92,6 +98,8 @@ def _to_ufo_features(  # noqa: C901
+     master: GSFontMaster | None = None,
+     expand_includes: bool = False,
+     minimal: bool = False,
++    categories_hint: dict[str, str] | None = None,
++    glyph_names_hint: set | None = None,
+ ) -> str:
+     """Convert GSFont features, including prefixes and classes, to UFO.
+ 
+@@ -194,7 +202,7 @@ def _to_ufo_features(  # noqa: C901
+ 
+     if generate_GDEF:
+         assert ufo is not None
+-        regenerate_opentype_categories(font, ufo)
++        regenerate_opentype_categories(font, ufo, categories_hint=categories_hint)
+ 
+     full_text = "\n\n".join(filter(None, [class_str, prefix_str, fea_str])) + "\n"
+     full_text = full_text if full_text.strip() else ""
+@@ -212,7 +220,13 @@ def _to_ufo_features(  # noqa: C901
+     include_dir = os.path.dirname(font.filepath) if font.filepath else None
+     fea_parser = parser.Parser(
+         feature_file,
+-        glyphNames={glyph.name for glyph in font.glyphs},
++        # font-fulin patch: in pipeline mode the glyph tree is not resident;
++        # use the metadata names instead.
++        glyphNames=(
++            glyph_names_hint
++            if glyph_names_hint is not None
++            else {glyph.name for glyph in font.glyphs}
++        ),
+         includeDir=include_dir,
+         followIncludes=expand_includes,
+     )
+@@ -220,6 +234,47 @@ def _to_ufo_features(  # noqa: C901
+     return doc.asFea()
+ 
+ 
++def _categorize_glyph(
++    glyph_name: str,
++    unicodes,
++    category_override,
++    subCategory_override,
++    has_attaching_anchor: bool,
++) -> str | None:
++    """GDEF category for one glyph, from overrides or GlyphData."""
++    from glyphsLib import glyphdata
++
++    glyphinfo = glyphdata.get_glyph(
++        glyph_name, unicodes=[f"{c:04X}" for c in unicodes]
++    )
++    category = category_override or glyphinfo.category
++    subCategory = subCategory_override or glyphinfo.subCategory
++
++    if subCategory == "Ligature" and has_attaching_anchor:
++        return "ligature"
++    elif category == "Mark" and (
++        subCategory == "Nonspacing" or subCategory == "Spacing Combining"
++    ):
++        return "mark"
++    elif has_attaching_anchor:
++        return "base"
++    return None
++
++
++def categories_from_records(records) -> dict[str, str]:
++    """Compute GDEF categories from (name, unicodes, category_override,
++    subCategory_override, has_attaching_anchor) records collected while
++    streaming glyphs to disk, without re-reading the UFO glyphs."""
++    categories: dict[str, str] = {}
++    for name, unicodes, category_override, subCategory_override, anchor in records:
++        result = _categorize_glyph(
++            name, unicodes, category_override, subCategory_override, anchor
++        )
++        if result is not None:
++            categories[name] = result
++    return categories
++
++
+ def _build_public_opentype_categories(ufo: Font) -> dict[str, str]:
+     """Returns a dictionary mapping glyph names to GDEF categories.
+ 
+@@ -262,22 +317,15 @@ def _build_public_opentype_categories(ufo: Font) -> dict[str, str]:
+             if name and not name.startswith("_") and not _is_ignorable_anchor(name):
+                 has_attaching_anchor = True
+ 
+-        # First check glyph.lib for category/subCategory overrides. Otherwise,
+-        # use global values from GlyphData.
+-        glyphinfo = glyphdata.get_glyph(
+-            glyph_name, unicodes=[f"{c:04X}" for c in glyph.unicodes]
++        result = _categorize_glyph(
++            glyph_name,
++            glyph.unicodes,
++            glyph.lib.get(category_key),
++            glyph.lib.get(subCategory_key),
++            has_attaching_anchor,
+         )
+-        category = glyph.lib.get(category_key) or glyphinfo.category
+-        subCategory = glyph.lib.get(subCategory_key) or glyphinfo.subCategory
+-
+-        if subCategory == "Ligature" and has_attaching_anchor:
+-            categories[glyph_name] = "ligature"
+-        elif category == "Mark" and (
+-            subCategory == "Nonspacing" or subCategory == "Spacing Combining"
+-        ):
+-            categories[glyph_name] = "mark"
+-        elif has_attaching_anchor:
+-            categories[glyph_name] = "base"
++        if result is not None:
++            categories[glyph_name] = result
+ 
+     return categories
+ 
+@@ -299,8 +347,14 @@ def regenerate_gdef(self: UFOBuilder) -> None:
+         regenerate_opentype_categories(self.font, source.font)
+ 
+ 
+-def regenerate_opentype_categories(font: GSFont, ufo: Font) -> None:
+-    categories = _build_public_opentype_categories(ufo)
++def regenerate_opentype_categories(
++    font: GSFont, ufo: Font, categories_hint: dict[str, str] | None = None
++) -> None:
++    categories = (
++        dict(categories_hint)
++        if categories_hint is not None
++        else _build_public_opentype_categories(ufo)
++    )
+ 
+     # Prefer already stored categories for round-tripping. This will provide
+     # newly guessed categories only for new glyphs. The data is stored
+diff --git a/Lib/glyphsLib/builder/font.py b/Lib/glyphsLib/builder/font.py
+index e0288eed..3f8b8a26 100644
+--- a/Lib/glyphsLib/builder/font.py
++++ b/Lib/glyphsLib/builder/font.py
+@@ -37,13 +37,22 @@ def to_ufo_font_attributes(self, family_name):
+         ufo = self.ufo_module.Font()
+ 
+         fill_ufo_metadata(master, ufo)
++        if self._stream_glyph_index is not None:
++            # font-fulin patch: glyph order comes from the metadata index;
++            # font.glyphs is empty in pipeline mode.
++            ufo.glyphOrder = list(name for name, _ in self._stream_glyph_index)
+         if not self.minimal:
+             fill_ufo_metadata_roundtrip(master, ufo)
+ 
+         self.to_ufo_names(ufo, master, family_name)  # .names
+         self.to_ufo_family_user_data(ufo)  # .user_data
+ 
+-        if has_any_corner_components(font, master):
++        if self._stream_glyph_index is not None:
++            # font-fulin patch: metadata records replace the full-tree scan.
++            has_corner = self._stream_glyph_meta["corner"]
++        else:
++            has_corner = has_any_corner_components(font, master)
++        if has_corner:
+             ufo.lib.setdefault(UFO2FT_FILTERS_KEY, []).append(
+                 {
+                     "namespace": "glyphsLib.filters",
+diff --git a/Lib/glyphsLib/builder/groups.py b/Lib/glyphsLib/builder/groups.py
+index 520216f2..09db4277 100644
+--- a/Lib/glyphsLib/builder/groups.py
++++ b/Lib/glyphsLib/builder/groups.py
+@@ -62,10 +62,55 @@ def _get_glyphs_with_rtl_kerning(font):
+     return rtl_glyphs
+ 
+ 
++def _meta_glyphs_with_rtl_kerning(font, meta_kerning):
++    """Metadata variant of _get_glyphs_with_rtl_kerning (font-fulin patch)."""
++    rtl_glyphs = set()
++    if not font.kerningRTL:
++        return rtl_glyphs
++
++    rtl_groups = defaultdict(set)
++    glyph_kerning_attr = {"R": "leftKerningGroup", "L": "rightKerningGroup"}
++
++    def mark_as_rtl(s, side):
++        if s.startswith(f"@MMK_{side}_"):
++            rtl_groups[glyph_kerning_attr[side]].add(s[7:])
++        else:  # single glyph
++            assert not s.startswith("@MMK_"), f"unexpected key in kerningRTL: {s}"
++            rtl_glyphs.add(s)
++
++    for kerning_id in {
++        m.id if m.metricsSource is None else m.metricsSource.id for m in font.masters
++    }:
++        for kern1, subtable in font.kerningRTL.get(kerning_id, {}).items():
++            mark_as_rtl(kern1, side="R")
++            for kern2 in subtable.keys():
++                mark_as_rtl(kern2, side="L")
++
++    for glyph_name, kern in meta_kerning.items():
++        if glyph_name not in rtl_glyphs and any(
++            kern.get(attr) in rtl_groups[attr] for attr in glyph_kerning_attr.values()
++        ):
++            rtl_glyphs.add(glyph_name)
++
++    return rtl_glyphs
++
++
+ def to_ufo_groups(self):
+     # Build groups once and then apply to all UFOs.
+     groups = defaultdict(list)
+ 
++    # font-fulin patch: metadata records replace the full-tree scans.
++    meta_kerning = None
++    meta_rtl_glyphs = None
++    if getattr(self, "_stream_glyph_index", None) is not None:
++        if self.font.userData.get(UFO_ORIGINAL_KERNING_GROUPS_KEY):
++            raise NotImplementedError(
++                "streaming pipeline does not support UFO_ORIGINAL_KERNING_GROUPS "
++                "(Glyphs<->UFO roundtrip data)"
++            )
++        meta_kerning = self._stream_glyph_meta["kerning"]
++        meta_rtl_glyphs = _meta_glyphs_with_rtl_kerning(self.font, meta_kerning)
++
+     # Classes usually go to the feature file, unless we have our custom flag
+     group_names = None
+     if UFO_GROUPS_NOT_IN_FEATURE_KEY in self.font.userData.keys():
+@@ -112,15 +157,27 @@ def to_ufo_groups(self):
+     # all Glyphs3's RTL kerning.
+     # For more info: https://github.com/googlefonts/glyphsLib/pull/778
+     rtl_glyphs = _get_glyphs_with_rtl_kerning(self.font)
+-    for glyph in self.font.glyphs.values():
+-        is_rtl = glyph.name in rtl_glyphs
+-        for side in 1, 2:
+-            if (glyph.name, side) not in recovered:
+-                attr = _glyph_kerning_attr(side, is_rtl)
+-                group = getattr(glyph, attr)
+-                if group:
+-                    group = f"public.kern{side}.{group}"
+-                    groups[group].append(glyph.name)
++    if meta_kerning is not None:
++        rtl_glyphs = meta_rtl_glyphs
++        for glyph_name, kern in meta_kerning.items():
++            is_rtl = glyph_name in rtl_glyphs
++            for side in 1, 2:
++                if (glyph_name, side) not in recovered:
++                    attr = _glyph_kerning_attr(side, is_rtl)
++                    group = kern.get(attr)
++                    if group:
++                        group = f"public.kern{side}.{group}"
++                        groups[group].append(glyph_name)
++    else:
++        for glyph in self.font.glyphs.values():
++            is_rtl = glyph.name in rtl_glyphs
++            for side in 1, 2:
++                if (glyph.name, side) not in recovered:
++                    attr = _glyph_kerning_attr(side, is_rtl)
++                    group = getattr(glyph, attr)
++                    if group:
++                        group = f"public.kern{side}.{group}"
++                        groups[group].append(glyph.name)
+ 
+     # Update all UFOs with the same info
+     for source in self._sources.values():
+diff --git a/Lib/glyphsLib/builder/sources.py b/Lib/glyphsLib/builder/sources.py
+index a1c3a325..dc345d30 100644
+--- a/Lib/glyphsLib/builder/sources.py
++++ b/Lib/glyphsLib/builder/sources.py
+@@ -152,12 +152,24 @@ def _to_designspace_source_layer(self):
+     # they belong to.
+     layer_to_master_ids = collections.defaultdict(set)
+     layer_to_glyph_names = collections.defaultdict(list)
+-    for glyph in self.font.glyphs:
+-        for layer in glyph.layers:
+-            if layer._is_brace_layer():
+-                key = (layer._brace_layer_name(), tuple(layer._brace_coordinates()))
+-                layer_to_master_ids[key].add(layer.associatedMasterId)
+-                layer_to_glyph_names[key].append(glyph.name)
++    if getattr(self, "_stream_glyph_index", None) is not None:
++        # font-fulin patch: metadata records replace the full-tree scan.
++        for glyph_name, layer_name, master_id, coords in self._stream_glyph_meta[
++            "brace"
++        ]:
++            key = (layer_name, tuple(coords))
++            layer_to_master_ids[key].add(master_id)
++            layer_to_glyph_names[key].append(glyph_name)
++    else:
++        for glyph in self.font.glyphs:
++            for layer in glyph.layers:
++                if layer._is_brace_layer():
++                    key = (
++                        layer._brace_layer_name(),
++                        tuple(layer._brace_coordinates()),
++                    )
++                    layer_to_master_ids[key].add(layer.associatedMasterId)
++                    layer_to_glyph_names[key].append(glyph.name)
+ 
+     # Next, insert the brace layers in a defined location in the existing designspace.
+     designspace = self._designspace

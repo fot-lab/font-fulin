@@ -1,0 +1,223 @@
+diff --git a/Lib/glyphsLib/parser.py b/Lib/glyphsLib/parser.py
+index bea6e754..477ec40f 100644
+--- a/Lib/glyphsLib/parser.py
++++ b/Lib/glyphsLib/parser.py
+@@ -19,6 +19,7 @@ import glyphsLib
+ import logging
+ import openstep_plist
+ import os
++import re
+ import sys
+ 
+ logger = logging.getLogger(__name__)
+@@ -139,6 +140,200 @@ def load_glyphspackage(package_dir):
+     return data
+ 
+ 
++# --- local patch: streaming .glyphspackage load (font-fulin) -------------
++_GLYPHNAME_RE = re.compile(r'(?m)^\s*glyphname\s*=\s*(?:"([^"]*)"|([^\s;]+))\s*;')
++
++
++def _read_glyphname(path):
++    """Read the glyphname from a .glyph header without parsing the whole file."""
++    with open(path, "r", encoding="utf-8") as fh:
++        match = _GLYPHNAME_RE.search(fh.read(1024))
++    if match is None:
++        with open(path, "r", encoding="utf-8") as fh:
++            match = _GLYPHNAME_RE.search(fh.read())
++    if match is None:
++        return path.stem
++    return match.group(1) if match.group(1) is not None else match.group(2)
++
++
++def _load_package_shell(package, font=None):
++    """Parse fontinfo/UIState into a GSFont shell without any glyphs.
++
++    Returns (font, parser); the parser's format_version is synced with the
++    fontinfo and can be reused to parse individual ``.glyph`` files.
++    """
++    infofile = package / "fontinfo.plist"
++    uistatefile = package / "UIState.plist"
++
++    with open(infofile, "r", encoding="utf-8") as info_fh:
++        data = openstep_plist.load(info_fh, use_numbers=True)
++
++    if uistatefile.exists():
++        with open(uistatefile, "r", encoding="utf-8") as uistate_fh:
++            uistate = openstep_plist.load(uistate_fh, use_numbers=True)
++            if "displayStrings" in uistate and "DisplayStrings" not in uistate:
++                uistate["DisplayStrings"] = uistate.pop("displayStrings")
++            data.update(uistate)
++
++    # Keep the same fontinfo/UIState handling as load_glyphspackage, but never
++    # materialize the plain-dict glyph list.
++    data.pop("glyphs", None)
++
++    if font is None:
++        font = glyphsLib.classes.GSFont()
++    p = Parser(current_type=font.__class__)
++    p.parse_into_object(font, data)
++    del data
++    return font, p
++
++
++def load_glyphspackage_streaming(package_dir, font=None):
++    """Load a Glyphs 3 package one glyph at a time.
++
++    Upstream load_glyphspackage() parses all ``.glyph`` files into plain dicts
++    and keeps the full list, then Parser converts them all into GSGlyph
++    objects, so both trees are resident at peak. This variant drops each dict
++    as soon as its GSGlyph is built, preserving the exact upstream glyph order.
++    """
++    package = Path(package_dir)
++    orderfile = package / "order.plist"
++
++    glyphorder = []
++    if orderfile.exists():
++        with open(orderfile, "r", encoding="utf-8") as order_fh:
++            glyphorder = openstep_plist.load(order_fh)
++
++    font, p = _load_package_shell(package, font=font)
++
++    order_index = {name: i for i, name in enumerate(glyphorder)}
++
++    def sort_key(path):
++        name = _read_glyphname(path)
++        return (order_index.get(name, len(order_index)), name)
++
++    for glyphfile in sorted((package / "glyphs").glob("*.glyph"), key=sort_key):
++        with open(glyphfile, "r", encoding="utf-8") as fh:
++            glyph_dict = openstep_plist.load(fh, use_numbers=True)
++        font.glyphs.append(p._parse(glyph_dict, glyphsLib.classes.GSGlyph))
++        del glyph_dict
++
++    return font
++
++
++def parse_glyph_file(path, font, parser):
++    """Parse one ``.glyph`` file into a parent-wired GSGlyph.
++
++    The glyph is NOT stored in the font; the caller owns the reference.
++    """
++    with open(path, "r", encoding="utf-8") as fh:
++        glyph_dict = openstep_plist.load(fh, use_numbers=True)
++    glyph = parser._parse(glyph_dict, glyphsLib.classes.GSGlyph)
++    del glyph_dict
++    font._setupGlyph(glyph)
++    return glyph
++
++
++def load_glyphspackage_pipeline(package_dir):
++    """Load a Glyphs 3 package without building the glyph object tree.
++
++    Returns ``(font, glyph_index, meta)``:
++
++    - ``font`` is a GSFont shell with all font-level data (masters, features,
++      kerning, classes, ...) and an empty glyph list;
++    - ``glyph_index`` is the list of ``(glyphname, path)`` in upstream glyph
++      order;
++    - ``meta`` holds scalar-only records extracted from the raw ``.glyph``
++      dicts, enough to replace every full-tree pre-pass:
++
++      - ``components``: ``{name: [component names]}`` (interesting layers)
++      - ``kerning``: ``{name: {attr: value}}`` for left/rightKerningGroup
++      - ``corner``: bool, any CORNER hint on any master/bracket/brace layer
++      - ``vert``: bool, any vertWidth/vertOrigin on any master layer
++      - ``brace``: ``[(glyph, layer_name, master_id, coords)]`` for brace layers
++      - ``palette``: ``{glyph: {master_id: [color palette indices]}}``
++      - ``smart``: set of glyph names with smartComponentAxes
++      - ``export``: ``{name: bool}``
++    """
++    package = Path(package_dir)
++    orderfile = package / "order.plist"
++    glyphorder = []
++    if orderfile.exists():
++        with open(orderfile, "r", encoding="utf-8") as order_fh:
++            glyphorder = openstep_plist.load(order_fh)
++
++    font, p = _load_package_shell(package)
++    master_ids = {m.id for m in font.masters}
++    order_index = {name: i for i, name in enumerate(glyphorder)}
++
++    def sort_key(path):
++        name = _read_glyphname(path)
++        return (order_index.get(name, len(order_index)), name)
++
++    glyph_index = []
++    meta = {
++        "components": {},
++        "kerning": {},
++        "corner": False,
++        "vert": False,
++        "brace": [],
++        "palette": {},
++        "smart": set(),
++        "export": {},
++    }
++    for glyphfile in sorted((package / "glyphs").glob("*.glyph"), key=sort_key):
++        with open(glyphfile, "r", encoding="utf-8") as fh:
++            d = openstep_plist.load(fh, use_numbers=True)
++        name = d.get("glyphname")
++        glyph_index.append((name, glyphfile))
++        meta["export"][name] = bool(d.get("export", True))
++        if d.get("smartComponentAxes"):
++            meta["smart"].add(name)
++        kern = {}
++        for attr in ("leftKerningGroup", "rightKerningGroup"):
++            v = d.get(attr)
++            if v:
++                kern[attr] = v
++        meta["kerning"][name] = kern
++        comps = []
++        for layer in d.get("layers", []) or []:
++            layer_id = layer.get("layerId")
++            master_id = layer.get("associatedMasterId") or layer_id
++            attrs = layer.get("attributes") or {}
++            is_master = master_id == layer_id
++            is_bracket = "axisRules" in attrs
++            is_brace = "coordinates" in attrs
++            if not (is_master or is_bracket or is_brace):
++                continue
++            for shape in layer.get("shapes", []) or []:
++                ref = shape.get("ref")
++                if ref:
++                    comps.append(ref)
++            if any(
++                (h.get("type") or "").upper() == "CORNER"
++                for h in layer.get("hints", []) or []
++            ):
++                meta["corner"] = True
++            if layer.get("vertWidth") is not None or layer.get("vertOrigin") is not None:
++                meta["vert"] = True
++            if is_brace:
++                coords_raw = attrs["coordinates"]
++                coords = tuple(float(v) for v in coords_raw)
++                layer_name = "{%s}" % ", ".join(str(v) for v in coords_raw)
++                meta["brace"].append((name, layer_name, master_id, coords))
++            if "colorPalette" in attrs:
++                idx = attrs["colorPalette"]
++                idx = 0xFFFF if idx == "*" else int(idx)
++                meta["palette"].setdefault(name, {}).setdefault(master_id, []).append(
++                    idx
++                )
++        meta["components"][name] = comps
++        del d
++    return font, glyph_index, meta
++
++
++# --- end local patch -----------------------------------------------------
++
++
+ def load(file_or_path, font=None):
+     """Read a .glyphs file. 'file_or_path' should be a (readable) file
+     object, a file name, or in the case of a .glyphspackage file, a
+@@ -152,7 +347,8 @@ def load(file_or_path, font=None):
+     if hasattr(file_or_path, "read"):
+         data = openstep_plist.load(file_or_path, use_numbers=True)
+     elif os.path.isdir(file_or_path):
+-        data = load_glyphspackage(file_or_path)
++        # font-fulin patch: stream glyphs to avoid the raw-dict + GSGlyph peak.
++        return load_glyphspackage_streaming(file_or_path, font)
+     else:
+         fp = open(file_or_path, "r", encoding="utf-8")
+         data = openstep_plist.load(fp, use_numbers=True)
