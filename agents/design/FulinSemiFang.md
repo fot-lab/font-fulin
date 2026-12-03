@@ -95,7 +95,7 @@ font.save("build/work/FulinSemiFang/inputs/Simonetta-Regular.ttf")
 
 ## 韩文度量对照与缩放
 
-韩文由 Gowun-Batang 抽取合并进 zhuque。两边 UPM 都是 1000，基线坐标同为 0，成品的 OS/2、hhea 垂直度量沿用基底；供体的 GSUB/GPOS/GDEF/vhea/vmtx 在合并时丢弃。合并脚本最初把韩文轮廓与 `hmtx` 原样追加，没有做字号补偿，实测韩文音节字面比汉字高约 5%、顶边高出约 60 em、底边抬高约 14 em（Regular 中位：汉字 top 800 / min −107 / 体高 905；韩文 top 860 / min −93 / 体高 949）。
+韩文由 Gowun-Batang 抽取合并进 zhuque。两边 UPM 都是 1000，基线坐标同为 0，成品的 OS/2、hhea 垂直度量沿用基底；供体的 GSUB/GPOS/GDEF/vhea/vmtx 在合并时丢弃。早期本地成品未带字号补偿，实测韩文音节字面比汉字高约 5%、顶边高出约 60 em、底边抬高约 14 em（Regular 中位：汉字 top 800 / min −107 / 体高 905；韩文 top 860 / min −93 / 体高 949）；当前构建脚本已按下述口径补偿。
 
 **换算原则与数字一路一致：x、y 同一系数缩放，保持 Gowun 原设计的横竖比例；基线 0 不动；字宽随同一系数换算，不单独调宽高、不加 tracking。** 韩文属于全角 CJK 类，对齐基准取**汉字字面高度**（不像数字对齐拉丁大写高度）：
 
@@ -103,7 +103,7 @@ font.save("build/work/FulinSemiFang/inputs/Simonetta-Regular.ttf")
 scale = 汉字字面高中位（U+4E00–9FFF） / 韩文音节字面高中位（U+AC00–D7A3）
 ```
 
-系数在构建时从源字体重算，不写死度量。实测 `scale ≈ 0.9517`；缩放后韩文音节体高中位与汉字体高之比约 0.998–1.002，残留居中偏差约 18 em（1.8% em），在设计容差内。
+系数在构建时从源字体重算，不写死度量。实测 `scale ≈ 0.9517`；缩放后韩文音节体高中位与汉字体高之比约 0.998，残留居中偏差约 18 em（1.8% em），在设计容差内。
 
 取舍记录：
 
