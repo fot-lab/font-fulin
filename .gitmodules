@@ -26,3 +26,11 @@
 	path = external/glyphsLib
 	url = ../glyphsLib.git
 	shallow = true
+[submodule "external/ZhengGeDianHei-16"]
+	path = external/ZhengGeDianHei-16
+	url = ../ZhengGeDianHei-16.git
+	shallow = true
+[submodule "external/LxgwWenKai"]
+	path = external/LxgwWenKai
+	url = ../LxgwWenKai.git
+	shallow = true
