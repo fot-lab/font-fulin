@@ -3,12 +3,10 @@ name: Build FulinScriptKai
 on:
   push:
     branches: [main]
-    tags: ['v*']
     paths:
       - 'src/FulinScriptKai/**'
       - 'src/FontCompiler/**'
       - '.github/workflows/fulin-scriptkai.yml'
-      - '.github/workflows/build.yml'
       - '.github/actions/setup-font-build/**'
       - 'external/Cooper'
       - 'external/Cooper/**'
@@ -30,13 +28,34 @@ on:
 
 concurrency:
   group: fulin-scriptkai-${{ github.ref }}
-  cancel-in-progress: true
+  # 发版流程不取消：中途取消会留下没有 Release 的构建，宁可排队
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      stamp: ${{ steps.stamp.outputs.value }}
+      tag: ${{ steps.stamp.outputs.tag }}
 
     steps:
+      # 第一步先定 UTC 时间，构建与发版全程沿用同一个时间戳
+      - name: Stamp run time
+        id: stamp
+        shell: bash
+        run: |
+          stamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          tag="fulinscriptkai-$(date -u +'%Y%m%dT%H%M%SZ')"
+          {
+            echo "value=$stamp"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release title: FulinScriptKai $stamp"
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
@@ -60,13 +79,8 @@ jobs:
         id: version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            echo "value=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          fi
+          # 发版与 tag 都按时间戳走，字体内部版本用运行号即可，保证单调递增
+          echo "value=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
       - name: Build FulinScriptKai
         shell: bash
@@ -86,8 +100,72 @@ jobs:
           cp external/Cooper/OFL.txt dist/licenses/Cooper-OFL.txt
           cp external/Chillkai/LICENSE dist/licenses/ChillKai-LICENSE.txt
 
+      # 发版资产只保留编译成品 Regular TTF 的 zip，不打包 licenses 等
+      - name: Pack release asset
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          source = Path("dist/FulinScriptKai-Regular.ttf")
+          target = Path("release-assets/FulinScriptKai-Regular.zip")
+          with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              archive.write(source, arcname=source.name)
+          with zipfile.ZipFile(target) as archive:
+              for info in archive.infolist():
+                  print(f"{info.filename}: {info.file_size} bytes")
+          PY
+
       - uses: actions/upload-artifact@v4
         with:
           name: FulinScriptKai
-          path: dist/**
+          path: |
+            dist/
+            release-assets/
           if-no-files-found: error
+
+  release:
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FulinScriptKai
+          path: artifact
+
+      - name: Write release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          STAMP: ${{ needs.build.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## FulinScriptKai $STAMP
+
+          - 字体版本：$VERSION
+          - 构建提交：$GITHUB_SHA
+          - 附件：FulinScriptKai-Regular.zip（仅含编译成品 FulinScriptKai-Regular.ttf）
+
+          中文来自 ChillKai 2.000 发布版，西文来自 Cooper。授权见各上游许可文件。
+          EOF
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          STAMP: ${{ needs.build.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          # 发版 job 不 checkout，gh 无法从工作区推断仓库，必须显式 --repo
+          gh release create "$TAG" artifact/release-assets/FulinScriptKai-Regular.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "FulinScriptKai $STAMP" \
+            --notes-file release-notes.md
