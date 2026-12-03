@@ -40,13 +40,12 @@ python src/FulinScriptKai/build.py \
   --version 0.1.0
 ```
 
-FulinSemiFang（Zhuque 仿宋 + Gowun Batang 韩文）默认用 `src/FontCompiler` 从 Glyphs 源分批编译基底，再合并捐赠者：
+FulinSemiFang（Zhuque 仿宋 + Gowun Batang 韩文）默认用 `src/FontCompiler` 从 Glyphs 源分批编译基底，再合并捐赠者。上游 Zhuque 只有 Regular，因此只产出 `FulinSemiFang-Regular.ttf`：
 
 ```bash
 python src/FulinSemiFang/build.py \
   --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
   --regular external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf \
-  --bold external/Gowun-Batang/fonts/ttf/GowunBatang-Bold.ttf \
   --output-dir dist \
   --version 0.1.0
 ```

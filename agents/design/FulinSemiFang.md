@@ -93,6 +93,24 @@ font.save("build/work/FulinSemiFang/inputs/Simonetta-Regular.ttf")
 - 不搬运 Simonetta 的 `kern` 表：UPM 与设计都不同，且 zhuque 本身没有 kern GPOS（GPOS 只有 mark/mkmk），数字的间距完全由换算后的 `hmtx` 字宽决定。
 - 不加 tracking、不做侧边距补偿：字宽就是同一系数换算后的 `hmtx` 值（例如 `zero` 左边距 38 → 47）。
 
+## 韩文度量对照与缩放
+
+韩文由 Gowun-Batang 抽取合并进 zhuque。两边 UPM 都是 1000，基线坐标同为 0，成品的 OS/2、hhea 垂直度量沿用基底；供体的 GSUB/GPOS/GDEF/vhea/vmtx 在合并时丢弃。合并脚本最初把韩文轮廓与 `hmtx` 原样追加，没有做字号补偿，实测韩文音节字面比汉字高约 5%、顶边高出约 60 em、底边抬高约 14 em（Regular 中位：汉字 top 800 / min −107 / 体高 905；韩文 top 860 / min −93 / 体高 949）。
+
+**换算原则与数字一路一致：x、y 同一系数缩放，保持 Gowun 原设计的横竖比例；基线 0 不动；字宽随同一系数换算，不单独调宽高、不加 tracking。** 韩文属于全角 CJK 类，对齐基准取**汉字字面高度**（不像数字对齐拉丁大写高度）：
+
+```
+scale = 汉字字面高中位（U+4E00–9FFF） / 韩文音节字面高中位（U+AC00–D7A3）
+```
+
+系数在构建时从源字体重算，不写死度量。实测 `scale ≈ 0.9517`；缩放后韩文音节体高中位与汉字体高之比约 0.998–1.002，残留居中偏差约 18 em（1.8% em），在设计容差内。
+
+取舍记录：
+
+- 不按 UPM 等比换算：两边 UPM 已一致，等比 `1000/1000 = 1` 解决不了设计体量差。
+- 不做整组垂直平移（不按字面中心二次居中）：仓库既有的供体补偿口径都是基线锚定；若上线后仍察觉底边漂浮，再评估居中方案。
+- 供体轮廓本身不带 TrueType hinting，抽取子集复合字形已展开；缩放只重绘轮廓并改写 `hmtx` 字宽与左承边。
+
 ## 与 zhuque 数字特性的关系
 
 zhuque 现有的数字特性建立在 Alegreya 的多套数字变体上：默认 `zero`（598 高、比例宽度）、`onum`→`zero.osf`（505 高）、`tnum`→`zero.tf`（450 等宽）、`lnum` 回默认、`pnum` 回默认，另有 `numr`/`dnom`/`subs`/`sinf`/`sups` 变体。数字换入 Simonetta 后处理如下：
@@ -114,7 +132,7 @@ zhuque 现有的数字特性建立在 Alegreya 的多套数字变体上：默认
 3. 在 `_finalize_merged` 的 `transform` 里原地替换：按同名 `zero`–`nine` 读入 Simonetta 轮廓，用 TransformPen/TTGlyphPen 以 `646/1391 ≈ 0.4644` 对 x、y 同比换算（字宽随同一系数移动，不单独修正宽或高）、四舍五入到 1000 UPM 网格后重绘，同步写入 `hmtx` 字宽，丢弃 hinting 指令。`append_ttf` 只做追加、不做覆盖，所以替换必须在 transform 阶段完成，不能走 donor 路径。
 4. 改写 GSUB：清空 `lnum`/`pnum`/`onum`/`tnum` 的数字 lookup（保留空特性记录），其余数字特性不动。注意不能在原 `Feature` 上直接改 `LookupListIndex`：lazy 载入的 OT 表在 compile 时会用原始数据回填该字段（实测保存后仍为原 lookup），必须 `deepcopy` 一份 `Feature`、清空后再整体替换 `record.Feature`。
 5. 版权：`name` 表 ID 0 在原有 zhuque/Alegreya/Gowun 版权之外追加 `Copyright (c) 2011, BrownFox (www.brownfox.org), with Reserved Font Name "Simonetta"`；ID 13/14 的 OFL 声明不变。字体名仍为 FulinSemiFang，不使用保留字体名。
-6. 版本与字重逻辑不变：仍只产出 Regular（Gowun-Batang Bold 继续不参与）。
+6. 版本与字重：只产出 Regular。`build.py` 不再接收 `--bold`，也不再生成 `FulinSemiFang-Bold.ttf`——上游没有可用的粗体字形，改名产出的「Bold」只是 Regular 轮廓（见 `agents/review/FulinSemiFangBoldInvestigation.md`）。
 
 ## 验收
 
@@ -169,5 +187,5 @@ Gowun-Batang 虽有 Bold，但为保持中、西、韩三部分字重一一对�
 - **子模块门禁**：checkout 后逐个断言 `ZhuqueFangsong.glyphspackage`、`GowunBatang-Regular.ttf`、`Alegreya/OFL.txt`、`Simonetta-Regular.ttf.ttx`、`simonetta/OFL.txt` 存在，缺一个就地失败。
 - **数字门禁**：构建后用 `build/inputs/Simonetta-Regular.ttf` 与 `build/inputs/ZhuqueFangsong.ttf` 重算一遍「H 大写高度 / Simonetta sCapHeight」缩放，逐点比对成品 10 个数字的轮廓、边界与字宽，再检查 `lnum`/`onum`/`tnum`/`pnum` 的 lookup 为空、`glyf` 指令为 0。门禁从源重算而不是写死度量，Simonetta 上游更新后仍然成立。
 - **发版模型**：PR 只构建与跑门禁；`main` push 与手动触发才发版。发版标题为 `FulinSemiFang YYYY-MM-DDThh:mm:ssZ`（UTC），tag 参照 cns11643 的写法只用小写字母、数字与连字符：`fulinsemifang-YYYYMMDDThhmmssZ`。时间戳在流程第一步生成，构建与发版共用同一个值。
-- **发版资产**：只有 `FulinSemiFang-Regular.zip`，压缩包内仅含编译成品 `FulinSemiFang-Regular.ttf`；Bold、licenses 只留在构建 artifact，不进 Release。授权仍按 OFL 1.1，`external/simonetta/OFL.txt` 已复制到 `dist/licenses/Simonetta.txt`。
+- **发版资产**：只有 `FulinSemiFang-Regular.zip`，压缩包内仅含编译成品 `FulinSemiFang-Regular.ttf`；licenses 只留在构建 artifact，不进 Release。构建本身也只产出 Regular，不生成 Bold。授权仍按 OFL 1.1，`external/simonetta/OFL.txt` 已复制到 `dist/licenses/Simonetta.txt`。
 - **并发**：`cancel-in-progress: false`，避免发版中途被新 push 取消、留下没有 Release 的构建。

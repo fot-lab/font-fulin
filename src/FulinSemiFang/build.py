@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Build FulinSemiFang by merging Gowun Batang Hangul into Zhuque Fangsong.
+"""Build FulinSemiFang (Regular only) by merging Gowun Batang Hangul into
+Zhuque Fangsong.
 
 Zhuque Fangsong is compiled from its Glyphs source with ``src/FontCompiler``
 (batched, low peak memory) unless a prebuilt TTF is supplied via ``--base``.
 Gowun Batang Hangul is extracted with ``FontCompiler.extract_ttf`` (streaming,
 low memory) and appended via ``FontCompiler.append_ttf``.
+
+Only Regular is produced: the upstream Zhuque Fangsong has a single Regular
+master and no bold (or italic) source, so a "Bold" file could only be the
+Regular outlines renamed — see ``agents/design/FulinSemiFang.md``.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ import argparse
 import copy
 import logging
 import re
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -28,10 +34,8 @@ DEFAULT_ZHUQUE = REPO_ROOT / "external" / "zhuque" / "src" / "ZhuqueFangsong.gly
 DEFAULT_GOWUN_REGULAR = (
     REPO_ROOT / "external" / "Gowun-Batang" / "fonts" / "ttf" / "GowunBatang-Regular.ttf"
 )
-DEFAULT_GOWUN_BOLD = (
-    REPO_ROOT / "external" / "Gowun-Batang" / "fonts" / "ttf" / "GowunBatang-Bold.ttf"
-)
 DEFAULT_SIMONETTA = REPO_ROOT / "external" / "simonetta" / "Simonetta-Regular.ttf.ttx"
+STYLE = "Regular"
 DIGIT_NAMES = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 # 数字默认换入 Simonetta 后，这些特性不再有第二套数字可切，统一退化为恒等。
 FIGURE_FEATURES = ("lnum", "onum", "tnum", "pnum")
@@ -156,6 +160,76 @@ def replace_simonetta_digits(font: TTFont, donor_path: Path, logger: logging.Log
                 record.Feature = feature
 
 
+def _body_median(font: TTFont, predicate) -> tuple[float, float]:
+    """Return the median (yMax, yMin) of non-empty glyphs matching ``predicate``."""
+    glyf = font["glyf"]
+    tops: list[int] = []
+    bottoms: list[int] = []
+    for cp, name in font.getBestCmap().items():
+        if not predicate(cp):
+            continue
+        glyph = glyf[name]
+        if glyph.numberOfContours == 0 and not glyph.isComposite():
+            continue
+        if glyph.isComposite():
+            glyph.recalcBounds(glyf)
+        tops.append(int(glyph.yMax))
+        bottoms.append(int(glyph.yMin))
+    return statistics.median(tops), statistics.median(bottoms)
+
+
+def scale_hangul_glyphs(
+    font: TTFont, donor_path: Path, base_path: Path, logger: logging.Logger
+) -> None:
+    """Scale donor Hangul outlines to the base Han ideograph body height.
+
+    The x and y axes share one factor so Gowun's own aspect ratio survives; the
+    baseline stays at 0 and advance widths follow the same factor. The factor is
+    recomputed from the source fonts at build time instead of hardcoded, mirroring
+    the Simonetta digit treatment.
+    """
+    base = TTFont(str(base_path), lazy=True)
+    donor = TTFont(str(donor_path), lazy=True)
+    try:
+        hx_top, hx_min = _body_median(
+            base, lambda cp: 0x4E00 <= cp <= 0x9FFF
+        )
+        ko_top, ko_min = _body_median(
+            donor, lambda cp: 0xAC00 <= cp <= 0xD7A3
+        )
+        scale = (hx_top - hx_min) / (ko_top - ko_min)
+
+        donor_set = donor.getGlyphSet()
+        glyf = font["glyf"]
+        hmtx = font["hmtx"]
+        base_cmap = font.getBestCmap()
+        donor_cmap = donor.getBestCmap()
+        for cp in donor_cmap:
+            if cp not in base_cmap:
+                continue
+            donor_name = donor_cmap[cp]
+            final_name = base_cmap[cp]
+            pen = TTGlyphPen(None)
+            donor_set[donor_name].draw(
+                TransformPen(pen, Transform(scale, 0, 0, scale, 0, 0))
+            )
+            glyph = pen.glyph()
+            glyph.recalcBounds(glyf)
+            glyf.glyphs[final_name] = glyph
+            advance, _lsb = donor["hmtx"][donor_name]
+            hmtx.metrics[final_name] = (round(advance * scale), glyph.xMin)
+
+        logger.info(
+            "韩文按汉字字面高度缩放 %.4f（汉字体高 %.0f / 韩文体高 %.0f）",
+            scale,
+            hx_top - hx_min,
+            ko_top - ko_min,
+        )
+    finally:
+        base.close()
+        donor.close()
+
+
 def _collect_hangul_codepoints(
     base_path: Path, donor_path: Path
 ) -> tuple[list[int], int, int]:
@@ -228,8 +302,9 @@ def _prepare_donor_part(
     return donor_part, codepoints
 
 
-def set_metadata(font: TTFont, style: str, version_text: str, revision: float) -> None:
+def set_metadata(font: TTFont, version_text: str, revision: float) -> None:
     family = "FulinSemiFang"
+    style = STYLE
     names = {
         0: COPYRIGHT,
         1: family,
@@ -251,28 +326,31 @@ def set_metadata(font: TTFont, style: str, version_text: str, revision: float) -
             name_table.setName(value, name_id, platform_id, plat_enc_id, lang_id)
 
     font["head"].fontRevision = revision
-    font["head"].macStyle = (font["head"].macStyle & ~0x01) | (0x01 if style == "Bold" else 0)
+    font["head"].macStyle &= ~0x01  # Regular：确保不残留 bold 位
     font["OS/2"].fsType = 0
-    font["OS/2"].usWeightClass = 700 if style == "Bold" else 400
+    font["OS/2"].usWeightClass = 400
 
 
 def _finalize_merged(
     codepoints: list[int],
-    style: str,
     version_text: str,
     revision: float,
     logger: logging.Logger,
     digit_source: Path | None = None,
+    donor_path: Path | None = None,
+    base_path: Path | None = None,
 ):
     """Build the transform callable passed to ``append_ttf``.
 
-    Runs digit replacement, missing-codepoint verification and writes font
-    metadata before save.
+    Runs digit replacement, Hangul body-height scaling, missing-codepoint
+    verification and writes font metadata before save.
     """
 
     def finalize(font: TTFont) -> None:
         if digit_source is not None:
             replace_simonetta_digits(font, digit_source, logger)
+        if donor_path is not None and base_path is not None:
+            scale_hangul_glyphs(font, donor_path, base_path, logger)
         merged_cmap = font.getBestCmap()
         missing = [cp for cp in codepoints if cp not in merged_cmap]
         if missing:
@@ -280,9 +358,9 @@ def _finalize_merged(
                 f"missing {len(missing)} Hangul mappings after merge; "
                 f"first missing: U+{missing[0]:04X}"
             )
-        set_metadata(font, style, version_text, revision)
+        set_metadata(font, version_text, revision)
         logger.info(
-            "%s 合并后校验通过：%d Hangul codepoints", style, len(codepoints)
+            "%s 合并后校验通过：%d Hangul codepoints", STYLE, len(codepoints)
         )
 
     return finalize
@@ -353,9 +431,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--regular", type=Path, default=DEFAULT_GOWUN_REGULAR, help="GowunBatang-Regular.ttf"
     )
     parser.add_argument(
-        "--bold", type=Path, default=DEFAULT_GOWUN_BOLD, help="GowunBatang-Bold.ttf"
-    )
-    parser.add_argument(
         "--simonetta",
         type=Path,
         default=DEFAULT_SIMONETTA,
@@ -387,9 +462,8 @@ def main(argv: list[str] | None = None) -> int:
     output_dir = args.output_dir.resolve()
     work_root = args.work_root.resolve()
 
-    for label, path in (("regular", args.regular), ("bold", args.bold)):
-        if not path.is_file():
-            raise FileNotFoundError(f"{label} donor not found: {path}")
+    if not args.regular.is_file():
+        raise FileNotFoundError(f"regular donor not found: {args.regular}")
 
     if args.base is not None:
         base_path = args.base.resolve()
@@ -413,25 +487,27 @@ def main(argv: list[str] | None = None) -> int:
     version_text, revision = parse_version(args.version)
     simonetta_ttf = assemble_simonetta_ttf(args.simonetta.resolve(), work_root, logger)
 
-    for style, donor_path in (("Regular", args.regular), ("Bold", args.bold)):
-        donor_part, codepoints = _prepare_donor_part(
-            donor_path.resolve(), base_path, work_root, args.batch_size, logger
-        )
-        output = output_dir / f"FulinSemiFang-{style}.ttf"
-        digit_source = simonetta_ttf if style == "Regular" else None
-        if digit_source is None:
-            logger.info("Bold 暂不替换数字：Simonetta 没有与 700 匹配的数字来源")
-        logger.info("追加 %s donor → %s (%d codepoints)", style, output, len(codepoints))
-        append_ttf(
-            base_path,
+    donor_part, codepoints = _prepare_donor_part(
+        args.regular.resolve(), base_path, work_root, args.batch_size, logger
+    )
+    output = output_dir / f"FulinSemiFang-{STYLE}.ttf"
+    logger.info("追加 %s donor → %s (%d codepoints)", STYLE, output, len(codepoints))
+    append_ttf(
+        base_path,
+        donor_part,
+        output,
+        drop_tables=DONOR_DROP_TABLES,
+        transform=_finalize_merged(
+            codepoints,
+            version_text,
+            revision,
+            logger,
+            simonetta_ttf,
             donor_part,
-            output,
-            drop_tables=DONOR_DROP_TABLES,
-            transform=_finalize_merged(
-                codepoints, style, version_text, revision, logger, digit_source
-            ),
-            logger=logger,
-        )
+            base_path,
+        ),
+        logger=logger,
+    )
 
     logger.info(
         "Done in %.1f seconds: %s", time.perf_counter() - started, output_dir

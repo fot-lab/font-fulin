@@ -137,7 +137,6 @@ jobs:
           python src/FulinSemiFang/build.py \
             --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
             --regular external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf \
-            --bold external/Gowun-Batang/fonts/ttf/GowunBatang-Bold.ttf \
             --simonetta external/simonetta/Simonetta-Regular.ttf.ttx \
             --output-dir dist \
             --version "${{ needs.prepare.outputs.version }}"

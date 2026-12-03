@@ -92,8 +92,12 @@ jobs:
             external/Gowun-Batang \
             external/Alegreya \
             external/simonetta
+          # Gowun-Batang 只用成品 TTF 与授权；sources/ 里那份 128 MB 的源不进工作区
+          git -C external/Gowun-Batang sparse-checkout set --no-cone '/fonts/ttf/' '/OFL.txt'
           test -d external/zhuque/src/ZhuqueFangsong.glyphspackage
           test -f external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
+          test -f external/Gowun-Batang/OFL.txt
+          test ! -e external/Gowun-Batang/sources
           test -f external/Alegreya/OFL.txt
           test -f external/simonetta/Simonetta-Regular.ttf.ttx
           test -f external/simonetta/OFL.txt
@@ -123,7 +127,6 @@ jobs:
           python src/FulinSemiFang/build.py \
             --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
             --regular external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf \
-            --bold external/Gowun-Batang/fonts/ttf/GowunBatang-Bold.ttf \
             --simonetta external/simonetta/Simonetta-Regular.ttf.ttx \
             --output-dir dist \
             --version "${{ steps.version.outputs.value }}"
@@ -198,7 +201,7 @@ jobs:
           cp external/Gowun-Batang/OFL.txt dist/licenses/Gowun-Batang.txt
           cp external/simonetta/OFL.txt dist/licenses/Simonetta.txt
 
-      # 发版资产只保留编译成品 Regular TTF 的 zip，不打包 Bold、licenses 等
+      # 发版资产只保留编译成品 Regular TTF 的 zip，不打包 licenses 等
       - name: Pack release asset
         shell: bash
         run: |
