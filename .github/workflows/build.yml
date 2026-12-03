@@ -128,10 +128,12 @@ jobs:
           git submodule update --init --depth 1 -- \
             external/zhuque \
             external/Gowun-Batang \
-            external/Alegreya
+            external/Alegreya \
+            external/simonetta
           test -d external/zhuque/src/ZhuqueFangsong.glyphspackage
           test -f external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
           test -f external/Alegreya/OFL.txt
+          test -f external/simonetta/Simonetta-Regular.ttf.ttx
 
       - name: Verify upstream patches are applied
         shell: bash
@@ -152,6 +154,7 @@ jobs:
             --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
             --regular external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf \
             --bold external/Gowun-Batang/fonts/ttf/GowunBatang-Bold.ttf \
+            --simonetta external/simonetta/Simonetta-Regular.ttf.ttx \
             --output-dir dist \
             --version "${{ needs.prepare.outputs.version }}"
 
@@ -163,6 +166,7 @@ jobs:
           cp external/zhuque/LICENSE.txt dist/licenses/Zhuque.txt
           cp external/Alegreya/OFL.txt dist/licenses/Alegreya.txt
           cp external/Gowun-Batang/OFL.txt dist/licenses/Gowun-Batang.txt
+          cp external/simonetta/OFL.txt dist/licenses/Simonetta.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -198,5 +202,6 @@ jobs:
             files+=("$file")
           done < <(find dist -type f -print0 | sort -z)
           gh release create "$TAG" "${files[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Fulin fonts $VERSION" \
             --generate-notes
