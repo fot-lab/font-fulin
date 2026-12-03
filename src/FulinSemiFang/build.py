@@ -50,6 +50,8 @@ HANGUL_RANGES = (
 )
 
 DONOR_DROP_TABLES = ("GSUB", "GPOS", "GDEF", "DSIG", "vhea", "vmtx")
+# 韩文字面高度相对汉字体高的上限：缩放后韩文体高 = 该系数 × 汉字体高，不超过 0.99。
+HANGUL_BODY_RATIO = 0.99
 
 COPYRIGHT = (
     "Copyright 2023 JadeFoci; "
@@ -181,15 +183,15 @@ def _body_median(font: TTFont, predicate) -> tuple[float, float]:
 def scale_hangul_glyphs(
     font: TTFont, donor_path: Path, base_path: Path, logger: logging.Logger
 ) -> None:
-    """Scale donor Hangul outlines to the base Han ideograph body height, then
-    recentre the whole group on the Han body centre.
+    """Scale donor Hangul outlines to ``HANGUL_BODY_RATIO`` of the Han body
+    height, then shift the whole group down so the median bottom lines up with
+    the Han ideograph bottom.
 
     The x and y axes share one factor so Gowun's own aspect ratio survives;
-    advance widths follow the same factor. After scaling, a uniform vertical
-    shift moves every Hangul glyph together so the median body centre lines up
-    with the Han ideograph body centre — this closes the residual upward float
-    (bottom strokes sitting high, top-heavy look). Scale and shift are
-    recomputed from the source fonts at build time instead of hardcoded.
+    advance widths follow the same factor. One uniform scale and one uniform
+    vertical shift are applied to every Gowun Batang glyph together. Scale and
+    shift are recomputed from the source fonts at build time instead of
+    hardcoded.
     """
     base = TTFont(str(base_path), lazy=True)
     donor = TTFont(str(donor_path), lazy=True)
@@ -200,10 +202,9 @@ def scale_hangul_glyphs(
         ko_top, ko_min = _body_median(
             donor, lambda cp: 0xAC00 <= cp <= 0xD7A3
         )
-        scale = (hx_top - hx_min) / (ko_top - ko_min)
-        hx_center = (hx_top + hx_min) / 2
-        ko_center_scaled = (ko_top + ko_min) / 2 * scale
-        dy = hx_center - ko_center_scaled
+        scale = HANGUL_BODY_RATIO * (hx_top - hx_min) / (ko_top - ko_min)
+        # 底边中位对齐汉字底部：缩放后韩文底部 = ko_min * scale，平移到 hx_min。
+        dy = hx_min - ko_min * scale
 
         donor_set = donor.getGlyphSet()
         glyf = font["glyf"]
@@ -226,9 +227,10 @@ def scale_hangul_glyphs(
             hmtx.metrics[final_name] = (round(advance * scale), glyph.xMin)
 
         logger.info(
-            "韩文缩放 %.4f、整组下移 %.1f（汉字体高 %.0f / 韩文体高 %.0f，中心对齐）",
+            "韩文缩放 %.4f、整组下移 %.1f（体高比 %.2f，底边对齐；汉字体高 %.0f / 韩文体高 %.0f）",
             scale,
             dy,
+            HANGUL_BODY_RATIO,
             hx_top - hx_min,
             ko_top - ko_min,
         )
