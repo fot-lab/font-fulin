@@ -68,7 +68,8 @@ jobs:
           CHECKSUMS
           # 解压到 build.py 的 DEFAULT_CHILLKAI 路径
           mkdir -p external/Chillkai-release/ChillKai
-          unzip -j -q /tmp/ChillKai.zip '*ChillKai.ttf' -d external/Chillkai-release/ChillKai/
+          # -o：仓库里已随外部资源提交了 ChillKai.ttf，覆盖下载版保证与上面的 sha256 一致
+          unzip -o -j -q /tmp/ChillKai.zip '*ChillKai.ttf' -d external/Chillkai-release/ChillKai/
           test -f external/Chillkai-release/ChillKai/ChillKai.ttf
 
       - name: Determine font version

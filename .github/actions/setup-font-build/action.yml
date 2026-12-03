@@ -57,8 +57,11 @@ runs:
         # fonttools: always needed (TTFont 基础)
         python -m pip install fonttools
         # fontmake / skia-pathops / fontconfig: only for Glyphs 源码编译
+        # fontmake 及其运行库（ufo2ft / ufoLib2 / openstep_plist）；
+        # fontmake / glyphsLib 本体由 external 子模块 + patch 提供，
+        # PyPI 上的 fontconfig 是 Python 2 时代包，装不上也不需要。
         if [ "${{ inputs.install-glyph-compile }}" = "true" ]; then
-          python -m pip install fontmake skia-pathops fontconfig
+          python -m pip install fontmake skia-pathops
         fi
         if [ -n "${{ inputs.pip-packages }}" ]; then
           python -m pip install ${{ inputs.pip-packages }}
