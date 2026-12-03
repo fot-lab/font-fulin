@@ -32,10 +32,6 @@ concurrency:
   group: fulin-scriptkai-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CHILLKAI_TAG: v2.000
-  CHILLKAI_REPO: Warren2060/Chillkai
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -57,19 +53,7 @@ jobs:
           git submodule update --init --depth 1 -- external/Cooper external/Chillkai
           test -f external/Cooper/fonts/ttf/Cooper-Regular.ttf
           test -f external/Chillkai/LICENSE
-
-      - name: Download ChillKai release archive
-        shell: bash
-        run: |
-          base="https://github.com/${CHILLKAI_REPO}/releases/download/${CHILLKAI_TAG}"
-          curl -fL "$base/ChillKai.zip" -o /tmp/ChillKai.zip
-          sha256sum -c - <<'CHECKSUMS'
-          b2224fb5443ca933a5654f74c51b1c57724f9ee84e1fc5dbbd09a0201f3e86a8  /tmp/ChillKai.zip
-          CHECKSUMS
-          # 解压到 build.py 的 DEFAULT_CHILLKAI 路径
-          mkdir -p external/Chillkai-release/ChillKai
-          # -o：仓库里已随外部资源提交了 ChillKai.ttf，覆盖下载版保证与上面的 sha256 一致
-          unzip -o -j -q /tmp/ChillKai.zip '*ChillKai.ttf' -d external/Chillkai-release/ChillKai/
+          # ChillKai 2.000 发布版 TTF 已随仓库提交，不再重复下载/解压
           test -f external/Chillkai-release/ChillKai/ChillKai.ttf
 
       - name: Determine font version
