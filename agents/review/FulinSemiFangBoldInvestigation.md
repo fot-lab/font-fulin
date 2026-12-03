@@ -138,7 +138,7 @@ Bold 的数字不是「更粗」，而是换回了字体更矮的 Alegreya 旧�
 
 - `src/FulinSemiFang/build.py`：移除 `--bold` 参数、`DEFAULT_GOWUN_BOLD` 常量与 Bold 循环分支；只构建 `FulinSemiFang-Regular.ttf`，`set_metadata` 固定写 Regular（清 `macStyle` bold 位、`usWeightClass=400`）。
 - `README.md`、`agents/action/LocalBuild.md`：构建命令去掉 `--bold`，产物清单只留 Regular。
-- `.github/workflows/fulin-semifang.yml`、`.github/workflows/build.yml`：构建步骤去掉 `--bold`。
+- `.github/workflows/fulin-semifang.yml`：构建步骤去掉 `--bold`；旧的跨字体整体构建 `build.yml` 已删除（与「每个字体一个 workflow、不复用整体构建」的口径冲突）。
 - `agents/design/FulinSemiFang.md`：落地步骤与发版说明同步为「只产出 Regular，不生成 Bold」。
 - 历史文档 `agents/review/GlyphsObjectTreeMemory.md` 中「Regular + Bold 比对 PASS」一句保留原样，那是当时构建确实产出两份产物时的验证记录。
 
