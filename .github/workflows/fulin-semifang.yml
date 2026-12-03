@@ -1,9 +1,18 @@
 name: Build FulinSemiFang
 
+# 门禁说明：
+# - 只在影响成品的内容变动时构建：FulinSemiFang/FontCompiler 源码、构建配置、
+#   上游子模块（zhuque / Gowun-Batang / Alegreya）以及数字来源 simonetta。
+#   simonetta 只提供 U+0030–U+0039 的十个数字，但它一旦变动同样会改成品，
+#   所以路径门禁里必须带上；只改文档、样张、日志不会触发。
+# - PR 只构建并跑数字门禁，不发版；main 分支 push 与手动触发才发版。
+# - 发版标题用 UTC 时间（FulinSemiFang 2026-12-03T06:42:00Z），
+#   tag 参考 cns11643 的写法，只用小写字母、数字与连字符：
+#   fulinsemifang-20261203T064200Z。
+
 on:
   push:
     branches: [main]
-    tags: ['v*']
     paths:
       - 'src/FulinSemiFang/**'
       - 'src/FontCompiler/**'
@@ -13,6 +22,10 @@ on:
       - 'external/zhuque/**'
       - 'external/Gowun-Batang'
       - 'external/Gowun-Batang/**'
+      - 'external/Alegreya'
+      - 'external/Alegreya/**'
+      - 'external/simonetta'
+      - 'external/simonetta/**'
       - 'external/fontmake'
       - 'external/glyphsLib'
   pull_request:
@@ -25,35 +38,84 @@ on:
       - 'external/zhuque/**'
       - 'external/Gowun-Batang'
       - 'external/Gowun-Batang/**'
+      - 'external/Alegreya'
+      - 'external/Alegreya/**'
+      - 'external/simonetta'
+      - 'external/simonetta/**'
       - 'external/fontmake'
       - 'external/glyphsLib'
   workflow_dispatch:
 
 concurrency:
   group: fulin-semifang-${{ github.ref }}
-  cancel-in-progress: true
+  # 发版流程不取消：中途取消会留下没有 Release 的构建，宁可排队
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
 
     outputs:
       version: ${{ steps.version.outputs.value }}
+      stamp: ${{ steps.stamp.outputs.value }}
+      tag: ${{ steps.stamp.outputs.tag }}
 
     steps:
+      # 第一步先定 UTC 时间，构建与发版全程沿用同一个时间戳
+      - name: Stamp run time
+        id: stamp
+        shell: bash
+        run: |
+          stamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          tag="fulinsemifang-$(date -u +'%Y%m%dT%H%M%SZ')"
+          {
+            echo "value=$stamp"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release title: FulinSemiFang $stamp"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      # 复用组件负责 fontmake/glyphsLib 的 checkout 与 patch 应用
       - uses: ./.github/actions/setup-font-build
+
+      - name: Checkout FulinSemiFang submodules
+        shell: bash
+        run: |
+          git submodule update --init --depth 1 -- \
+            external/zhuque \
+            external/Gowun-Batang \
+            external/Alegreya \
+            external/simonetta
+          test -d external/zhuque/src/ZhuqueFangsong.glyphspackage
+          test -f external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
+          test -f external/Alegreya/OFL.txt
+          test -f external/simonetta/Simonetta-Regular.ttf.ttx
+          test -f external/simonetta/OFL.txt
+
+      - name: Verify upstream patches are applied
+        shell: bash
+        run: |
+          PYTHONPATH=src python - <<'PY'
+          from FontCompiler.patch_utils import verify_patches
+
+          verified = verify_patches()
+          print("Upstream patches verified:")
+          for name in verified:
+              print(f"  - {name}")
+          PY
 
       - name: Determine font version
         id: version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          fi
+          # 发版与 tag 都按时间戳走，字体内部版本用运行号即可，保证单调递增
+          echo "value=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
       - name: Build FulinSemiFang
         shell: bash
@@ -62,8 +124,69 @@ jobs:
             --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
             --regular external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf \
             --bold external/Gowun-Batang/fonts/ttf/GowunBatang-Bold.ttf \
+            --simonetta external/simonetta/Simonetta-Regular.ttf.ttx \
             --output-dir dist \
             --version "${{ steps.version.outputs.value }}"
+
+      # 数字门禁：成品里的 U+0030–U+0039 必须与「本次构建实际用到的
+      # Simonetta 源」按同一缩放重绘的结果逐点一致；再卡住特性清空与 hinting。
+      # 用源比对而不是写死度量，Simonetta 上游更新时门禁仍然成立。
+      - name: Verify digits come from Simonetta
+        shell: bash
+        run: |
+          python - <<'PY'
+          from fontTools.ttLib import TTFont
+          from fontTools.misc.transform import Transform
+          from fontTools.pens.transformPen import TransformPen
+          from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+          order = ["zero", "one", "two", "three", "four",
+                   "five", "six", "seven", "eight", "nine"]
+
+          font = TTFont("dist/FulinSemiFang-Regular.ttf")
+          simonetta = TTFont("build/inputs/Simonetta-Regular.ttf")
+          base = TTFont("build/inputs/ZhuqueFangsong.ttf", lazy=True)
+
+          cap_height = base["glyf"]["H"].yMax
+          scale = cap_height / simonetta["OS/2"].sCapHeight
+          donor_set = simonetta.getGlyphSet()
+
+          cmap = font.getBestCmap()
+          names = [cmap.get(codepoint) for codepoint in range(0x30, 0x3A)]
+          if names != order:
+              raise SystemExit(f"数字码位映射异常：{names}")
+
+          glyf = font["glyf"]
+          hmtx = font["hmtx"]
+          for name in order:
+              pen = TTGlyphPen(None)
+              donor_set[name].draw(TransformPen(pen, Transform(scale, 0, 0, scale, 0, 0)))
+              expected = pen.glyph()
+              expected.recalcBounds(glyf)
+
+              actual = glyf[name]
+              if actual.numberOfContours < 1 or actual.isComposite():
+                  raise SystemExit(f"{name} 轮廓异常：{actual.numberOfContours} contours")
+              if list(actual.coordinates) != list(expected.coordinates):
+                  raise SystemExit(f"{name} 轮廓与 Simonetta 换算结果不一致：数字没有换入")
+              if (actual.xMin, actual.yMin, actual.xMax, actual.yMax) != (
+                  expected.xMin, expected.yMin, expected.xMax, expected.yMax
+              ):
+                  raise SystemExit(f"{name} 边界与 Simonetta 换算结果不一致")
+              if hmtx[name][0] != round(simonetta["hmtx"][name][0] * scale):
+                  raise SystemExit(f"{name} 字宽不是 Simonetta 字宽按同一系数换算的结果")
+              if len(actual.program.getBytecode()) > 0:
+                  raise SystemExit(f"{name} 仍带 hinting 指令，基底本来没有 hinting")
+
+          for record in font["GSUB"].table.FeatureList.FeatureRecord:
+              if record.FeatureTag in ("lnum", "onum", "tnum", "pnum"):
+                  if record.Feature.LookupListIndex:
+                      raise SystemExit(f"{record.FeatureTag} 仍指向 {record.Feature.LookupListIndex}，会切回旧数字")
+
+          for handle in (font, simonetta, base):
+              handle.close()
+          print(f"数字门禁通过：10 个数字逐点等于 Simonetta × {scale:.4f}，数字特性已清空")
+          PY
 
       - name: Stage license files
         shell: bash
@@ -73,16 +196,37 @@ jobs:
           cp external/zhuque/LICENSE.txt dist/licenses/Zhuque.txt
           cp external/Alegreya/OFL.txt dist/licenses/Alegreya.txt
           cp external/Gowun-Batang/OFL.txt dist/licenses/Gowun-Batang.txt
+          cp external/simonetta/OFL.txt dist/licenses/Simonetta.txt
+
+      # 发版资产只保留编译成品 Regular TTF 的 zip，不打包 Bold、licenses 等
+      - name: Pack release asset
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          source = Path("dist/FulinSemiFang-Regular.ttf")
+          target = Path("release-assets/FulinSemiFang-Regular.zip")
+          with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              archive.write(source, arcname=source.name)
+          with zipfile.ZipFile(target) as archive:
+              for info in archive.infolist():
+                  print(f"{info.filename}: {info.file_size} bytes")
+          PY
 
       - uses: actions/upload-artifact@v4
         with:
           name: FulinSemiFang
-          path: dist/
+          path: |
+            dist/
+            release-assets/
           if-no-files-found: error
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -90,19 +234,36 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: FulinSemiFang
-          path: dist
+          path: artifact
+
+      - name: Write release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          STAMP: ${{ needs.build.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## FulinSemiFang $STAMP
+
+          - 字体版本：$VERSION
+          - 构建提交：$GITHUB_SHA
+          - 附件：FulinSemiFang-Regular.zip（仅含编译成品 FulinSemiFang-Regular.ttf）
+
+          中文与日文假名来自 zhuque（朱雀仿宋），西文字母与标点沿用其内置 Alegreya，
+          阿拉伯数字 U+0030–U+0039 取 Simonetta Regular 的等高数字（按 zhuque 西文大写高度 646/1391 缩放），
+          韩文由 Gowun-Batang Regular 补充。授权见各上游 OFL 1.1。
+          EOF
 
       - name: Create GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
-        shell: bash
+          TAG: ${{ needs.build.outputs.tag }}
+          STAMP: ${{ needs.build.outputs.stamp }}
         run: |
-          files=()
-          while IFS= read -r -d '' file; do
-            files+=("$file")
-          done < <(find dist -type f -print0 | sort -z)
-          gh release create "$TAG" "${files[@]}" \
-            --title "FulinSemiFang $VERSION" \
-            --generate-notes
+          set -euo pipefail
+          gh release create "$TAG" artifact/release-assets/FulinSemiFang-Regular.zip \
+            --target "$GITHUB_SHA" \
+            --title "FulinSemiFang $STAMP" \
+            --notes-file release-notes.md
