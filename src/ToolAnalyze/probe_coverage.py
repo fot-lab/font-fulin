@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""字体字符覆盖检测的统一入口。
+
+区块表取自 Unicode 16.0.0 Blocks.txt，覆盖基本拉丁到增补私用区 B、CJK 扩展
+A–I、Emoji、古文字等全部 338 个区块；编码集按「地区 / 标准族」组织，覆盖：
+
+- 中文：GB 2312、GBK、GB 18030（双字节区 / 四字节区 / 全量）、Big5、
+  Big5-HKSCS、CP950
+- 日文：JIS X 0201 / 0208 / 0212 / 0213、Shift_JIS、Shift_JIS-2004、
+  EUC-JP、EUC-JIS-2004
+- 韩文：KS X 1001、EUC-KR、CP949（UHC）、Johab
+- 西欧 / 中欧 / 东欧 / 西里尔 / 希腊 / 土耳其 / 希伯来 / 阿拉伯：
+  ISO 8859 全系、Windows-1250–1258、KOI8-R/U、CP437/850/852/866、
+  Mac Roman/Cyrillic/Greek/Latin-2/Turkish/Icelandic
+- 泰国 / 越南：TIS-620、CP874、Windows-1258
+
+无法用运行环境编解码器枚举的标准（VISCII、TCVN 5712、CNS 11643、ISCII）
+在 ``--list`` 中明确标注，不伪造覆盖率。
+
+输入：Glyphs 包（.glyphspackage）、.glyphs 源码、UFO 目录、TTF/OTF/TTC。
+
+用法（仓库根下）：
+
+  .venv/Scripts/python.exe src/ToolAnalyze/probe_coverage.py \
+      external/Chillkai-release/ChillKai/ChillKai.ttf
+
+  .venv/Scripts/python.exe src/ToolAnalyze/probe_coverage.py \
+      src/FulinScriptKai/build/out/FulinScriptKai-Regular.ttf \
+      --only CJKUnified,CJKExtB,CJKExtI -o tmp/coverage.csv --json tmp/coverage.json
+
+  .venv/Scripts/python.exe src/ToolAnalyze/probe_coverage.py \
+      font.ttf --all-sets --sample 8 --sort gaps
+
+参数：
+  --only PATTERNS   只统计匹配的区块：key、Unicode 区块名、或名称子串，
+                    逗号分隔；例如 CJKUnified,Extension-B,Emoji
+  --set KEYS        只统计指定编码集（逗号分隔，见 --list）
+  --all-sets        统计全部编码集（含较慢的 GB18030 四字节全量）
+  --no-sets         跳过编码集统计
+  --sample N        每项样例数，默认 4
+  --skip-empty      表格里隐藏实有字符数为 0 的区块（CSV 仍写全量）
+  --sort MODE       key（按码位）/ gaps（覆盖率升序）/ covered（覆盖数降序）
+  -o, --csv PATH    导出 CSV（UTF-8 BOM；列见 coverage_core.MATRIX_COLUMNS）
+  --json PATH       导出 JSON（含汇总、CJK 表意字合计与完整行矩阵）
+  --list            列出区块表与编码集后退出
+
+覆盖率有两种分母：跨度（区块完整码位，含未分配码位）与已分配（运行环境 UCD
+已分配的码位）。后者依赖当前 Python 的 unicodedata 版本；比运行环境更新的区块
+（如 16.0 新增的 Garay、Todhri）会显示「—」，表示运行时 UCD 尚未收录。
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import coverage_core as core
+from coverage_core import (
+    BLOCKS,
+    CJK_BLOCK_KEYS,
+    CJK_ENCODING_KEYS,
+    ENCODING_BY_KEY,
+    ENCODINGS,
+    UNSUPPORTED_STANDARDS,
+    CoverageReport,
+    analyze,
+    resolve_block_patterns,
+    resolve_encoding_keys,
+    resolve_path,
+)
+
+
+# ---------------------------------------------------------------- 文本渲染
+
+
+def _fmt_percent(value: Optional[float]) -> str:
+    return "—" if value is None else f"{value:.1%}"
+
+
+def _truncate(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def render_blocks(report: CoverageReport, *, skip_empty: bool, sort: str, title: str = "区块") -> None:
+    rows = list(report.blocks)
+    if skip_empty:
+        rows = [row for row in rows if row.covered]
+    if sort == "gaps":
+        rows.sort(key=lambda r: (r.coverage_span, -r.span))
+    elif sort == "covered":
+        rows.sort(key=lambda r: (-r.covered, r.block.start))
+    else:
+        rows.sort(key=lambda r: r.block.start)
+
+    name_width = min(max((len(row.block.display) for row in rows), default=12) + 1, 60)
+    header = (
+        f"{title:<{name_width}}{'码位范围':<19}{'覆盖':>7}{'跨度':>8}{'已分配':>8}"
+        f"{'覆盖/跨度':>10}{'覆盖/已分配':>13}  样例"
+    )
+    print(header)
+    for row in rows:
+        display = _truncate(f"{row.block.display} ({row.block.key})", name_width - 1)
+        print(
+            f"{display:<{name_width}}"
+            f"{f'U+{row.block.start:04X}-U+{row.block.end:04X}':<19}"
+            f"{row.covered:>7,}{row.span:>8,}{row.assigned:>8,}"
+            f"{row.coverage_span:>9.1%}{_fmt_percent(row.coverage_assigned):>13}  "
+            f"{', '.join(row.samples)}"
+        )
+
+
+def render_encodings(report: CoverageReport) -> None:
+    if not report.encodings:
+        return
+    name_width = min(
+        max((len(item.spec.name) + len(item.spec.key) + 4 for item in report.encodings), default=12) + 1, 56
+    )
+    print()
+    print(f"{'地区 / 标准':<{name_width}}{'收录':>9}{'覆盖':>8}{'缺字':>8}{'覆盖率':>9}  缺字样例")
+    current_group = None
+    for item in report.encodings:
+        if item.spec.group != current_group:
+            current_group = item.spec.group
+            print(f"  [{current_group}]")
+        display = _truncate(f"{item.spec.name} ({item.spec.key})", name_width - 3)
+        print(
+            f"  {display:<{name_width - 2}}{item.total:>9,}{item.covered:>8,}{item.missing:>8,}"
+            f"{item.coverage:>8.1%}  {', '.join(item.missing_samples)}"
+        )
+
+
+def render_summary(report: CoverageReport) -> None:
+    cjk = report.cjk_ideograph_summary()
+    print(f"输入: {report.path}")
+    print(
+        f"格式: {report.fmt}    唯一映射码位: {report.unique_codepoints:,}"
+        f"    非 BMP 码位: {report.non_bmp:,}    无 unicode 的字形: {report.unmapped:,}"
+    )
+    nonempty = sum(1 for row in report.blocks if row.covered)
+    print(
+        f"区块: {nonempty}/{len(report.blocks)} 个非空（本表统计范围）"
+        f"    区块外码位: {report.outside_covered:,}"
+    )
+    print(
+        f"UCD: Unicode {report.ucd_version}（已分配数依赖运行环境）"
+        f"    区块表: Unicode {core.UNICODE_VERSION}"
+    )
+    print(
+        f"CJK 表意字合计: {cjk['covered']:,} / 跨度 {cjk['span']:,}（{cjk['coverage_span']:.1%}）"
+        f" / 已分配 {cjk['assigned']:,}"
+        f"（{_fmt_percent(cjk['coverage_assigned'])}）"
+    )
+    print()
+
+
+# ---------------------------------------------------------------- 参数与主流程
+
+
+def _build_parser(preset: str) -> argparse.ArgumentParser:
+    title = "按 Unicode 区块与编码集统计字体覆盖"
+    if preset == "cjk":
+        title = "按 CJK 区块与中文编码集统计字体覆盖"
+    parser = argparse.ArgumentParser(description=title)
+    parser.add_argument("path", nargs="?", type=Path, help="字体源码或成品路径")
+    parser.add_argument("--only", help="只统计匹配的区块（key / 区块名 / 子串，逗号分隔）")
+    parser.add_argument("--set", dest="sets", help="只统计指定编码集（逗号分隔，见 --list）")
+    parser.add_argument("--all-sets", action="store_true", help="统计全部编码集（含 GB18030 四字节全量）")
+    parser.add_argument("--no-sets", action="store_true", help="跳过编码集统计")
+    parser.add_argument("--all-blocks", action="store_true", help="CJK 预设下改为统计全部区块")
+    parser.add_argument("--sample", type=int, default=4, help="每项样例数，默认 4")
+    parser.add_argument("--skip-empty", action="store_true", help="表格隐藏实有字符为 0 的区块")
+    parser.add_argument("--sort", choices=("key", "gaps", "covered"), default="key", help="区块排序方式")
+    parser.add_argument("-o", "--csv", type=Path, help="导出 CSV")
+    parser.add_argument("--json", type=Path, help="导出 JSON")
+    parser.add_argument("--list", "--list-blocks", dest="list_", action="store_true", help="列出区块表与编码集后退出")
+    return parser
+
+
+def print_list(preset: str) -> None:
+    keys = None if preset != "cjk" else set(CJK_BLOCK_KEYS)
+    for block in BLOCKS:
+        if keys is not None and block.key not in keys:
+            continue
+        print(f"{block.key:<26}{block.name:<52}U+{block.start:04X}-U+{block.end:04X}  ({block.span} 码位)")
+    print()
+    current_group = None
+    for spec in ENCODINGS:
+        if preset == "cjk" and spec.key not in CJK_ENCODING_KEYS:
+            continue
+        if spec.group != current_group:
+            current_group = spec.group
+            print(f"[{current_group}]")
+        note = "（较慢，需 --all-sets 或显式 --set）" if spec.expensive else ""
+        print(f"  {spec.key:<22}{spec.name}{note}")
+    print()
+    print("暂不支持（运行环境无对应编解码器，无法枚举码位）：")
+    for name in UNSUPPORTED_STANDARDS:
+        print(f"  {name}")
+
+
+def _resolve_encoding_selection(args, preset: str) -> Optional[List[str]]:
+    if args.no_sets and args.sets:
+        raise SystemExit("--no-sets 与 --set 不能同时使用")
+    if args.no_sets:
+        return []
+    if args.sets:
+        return resolve_encoding_keys(args.sets.split(","))
+    if preset == "cjk" and not args.all_sets:
+        return [key for key in CJK_ENCODING_KEYS if not ENCODING_BY_KEY[key].expensive]
+    return [spec.key for spec in ENCODINGS if args.all_sets or not spec.expensive]
+
+
+def run(argv: Optional[List[str]] = None, preset: str = "all") -> int:
+    parser = _build_parser(preset)
+    args = parser.parse_args(argv)
+
+    if args.list_:
+        print_list(preset)
+        return 0
+
+    path = resolve_path(args.path)
+    block_keys: Optional[List[str]] = None
+    if args.only:
+        block_keys = resolve_block_patterns(args.only.split(","))
+        if not block_keys:
+            raise SystemExit(f"--only 未匹配任何区块：{args.only}")
+    elif preset == "cjk" and not args.all_blocks:
+        block_keys = [b.key for b in BLOCKS if b.key in CJK_BLOCK_KEYS]
+
+    encoding_keys = _resolve_encoding_selection(args, preset)
+
+    report = analyze(path, block_keys=block_keys, encoding_keys=encoding_keys, sample=args.sample)
+
+    render_summary(report)
+    render_blocks(report, skip_empty=args.skip_empty, sort=args.sort)
+    render_encodings(report)
+
+    if args.csv:
+        report.write_csv(args.csv)
+        print(f"\nCSV 已写入: {args.csv}")
+    if args.json:
+        report.write_json(args.json, extra={"preset": preset})
+        print(f"JSON 已写入: {args.json}")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    return run(argv, preset="all")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -6,8 +6,23 @@
 
 **字型覆盖检查**
 
-- `probe_script_coverage.py`：按全部 Unicode 区块统计覆盖，输入可为 `.glyphspackage`、`.glyphs`、UFO 目录或 TTF/OTF/TTC，判断假名、韩文等区块是否齐全。
-- `probe_cjk_coverage.py`：聚焦 CJK，给出扩展 B–H 覆盖与 GB2312 / GBK / GB18030 双字节区 / Big5 / Big5-HKSCS 等**实际交付字符集**的缺口数与缺字示例。
+统一的实现在 `coverage_core.py`，三个入口只是预设不同：
+
+- `probe_coverage.py`：统一入口，默认统计全部 338 个 Unicode 区块与全部「非耗时」编码集；`--only` 按 key / 区块名 / 子串筛选，`--set` 指定编码集，`--all-sets` 才枚举 GB 18030 四字节区。
+- `probe_script_coverage.py`：保留旧的「全区块」命令行。
+- `probe_cjk_coverage.py`：CJK 预设，默认只看中日韩区块与中文相关编码集，可 `--all-blocks` 放宽。
+
+数据与判定：
+
+- 区块表来自 `data/Blocks-16.0.0.txt`（Unicode 16.0.0 Blocks.txt 原样落盘），覆盖 BMP、SMP、SIP、TIP、SSP、私用区与全部 CJK 扩展 A–I，不再维护手写子集。
+- 编码集按「地区 / 标准族」组织：GB 2312 / GBK / GB 18030（双字节 / 四字节 / 全量）、Big5 / Big5-HKSCS / CP950、JIS X 0201 / 0208 / 0212 / 0213、Shift_JIS / Shift_JIS-2004、EUC-JP / EUC-JIS-2004、KS X 1001 / EUC-KR / CP949 / Johab、ISO 8859 全系、Windows-1250–1258、KOI8-R/U、DOS 代码页、Mac 系列、TIS-620 / CP874 / Windows-1258。枚举方式是把候选字节序列交给 Python 解码器，能解码出的字符集合就是分母。
+- 运行环境没有编解码器的标准（VISCII、TCVN 5712、CNS 11643、ISCII）在 `--list` 里明确标注，不伪造覆盖率。
+- 覆盖率给两种分母：`span`（区块完整码位，含未分配）与 `assigned`（运行环境 `unicodedata` 已分配的码位）。后者随 Python 的 UCD 版本变化，比运行环境新的区块显示「—」。
+
+输出结构：
+
+- 结果统一为定长行矩阵，列见 `coverage_core.MATRIX_COLUMNS`：`kind, group, key, name, label, plane, start, end, span, assigned, covered, missing, coverage_span, coverage_assigned, sample_covered, sample_missing`。
+- `-o/--csv PATH` 落 CSV（UTF-8 BOM，Excel 直接打开）；`--json PATH` 落含汇总、CJK 表意字合计与同一行矩阵的 JSON；程序内用 `CoverageReport.matrix()` 取二维数组，装了 numpy 可再取 `to_ndarray()` 结构化数组。
 
 **产物一致性检查**
 
