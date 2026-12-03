@@ -34,3 +34,7 @@
 	path = external/LxgwWenKai
 	url = ../LxgwWenKai.git
 	shallow = true
+[submodule "external/simonetta"]
+	path = external/simonetta
+	url = ../simonetta.git
+	shallow = true
