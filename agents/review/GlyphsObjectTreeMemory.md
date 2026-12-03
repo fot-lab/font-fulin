@@ -65,6 +65,30 @@
   - mini fixture 管线 vs 非流式字节一致 PASS；干净子模块重贴 + 幂等 PASS
 - **剩余 368 MB 的构成**：font 外壳 + 元数据 + done_anchors（全字形锚点状态，小对象）+ LRU 缓存 + UFO 元数据树 + fontmake 结构。锚点状态如需再压可改为按需重算，但量级已小。
 
+## 实施结果：propagate 驱动集裁剪（2026-12-02 第三轮）
+
+对「剩余 368 MB 里 dict 树还有没有优化空间」的追查结论：**大头不是元数据 dict（全量仅 6.6 MB），而是锚点传播阶段的字形解析集与 LRU 缓存**。实测拆解（`probe_pipeline_steps.py`）：
+
+- 加载阶段峰值仅 65.6 MB：glyph_index 3.0 MB、meta 3.6 MB、GSFont 外壳 ~0。
+- 峰值全部出现在 propagate 阶段（65.6 → 362 MB），而 `done_anchors` 仅 5.1 MB。
+- 根因一：propagate 循环按 depth 排序遍历**全部 13,922 个字形**，但锚点传播只需合成字形（1,446 个）及其传递闭包内的 base 字形——12,000+ 个简单字形被白解析。
+- 根因二：`_LazyGlyphsMap` LRU 缓存默认 2048，实测驻留 ~210 MB（缓存中持有完整 GSGlyph 子树）。
+- gc 验证：propagate 结束后 gc.collect() 后 GS 对象计数归零（仅余 4,664 个 GSAnchor），说明峰值是解析集本身而非环引用泄漏。
+
+修复（扩展 `glyphsLib-streaming-ufo-write.patch`）：
+
+- `_depth_sorted_names_from_meta` 先从组件记录计算「合成字形 ∪ 传递 base 闭包」needed 集合，只迭代该集合。
+- LRU 缓存默认 2048 → 256（可用环境变量 `STREAM_CACHE_LIMIT` 覆盖）。
+
+实测（13,922 字形全量，stream6）：
+
+- Glyphs→UFO 子进程峰值 **175 MB**（368 → 再降 52%；与最初 1774 MB 相比累计降 90%）
+- 该阶段耗时 90.9 s（比上一轮 119.5 s 更快，因少解析 1.2 万字形）
+- 总构建 690.0 s；产物与 stream3 基准逐字形比对 **PASS**（Regular + Bold）
+- mini fixture 等价 PASS；干净子模块重贴 + 幂等 PASS
+
+剩余 175 MB 构成：Python 解释器 + 库加载基线 ~50 MB、字形索引 + 元数据 ~7 MB、done_anchors ~5 MB、其余为转换期 ufoLib2/designspace/fontmake 工作结构。元数据 dict 已无进一步优化价值；要再降只剩减少基线依赖或更激进的 streaming 设计，收益有限。
+
 ## 复现方式
 
 - 运行 `src/ToolAnalyze/analyze_objtree.py`（.venv 环境），输出抽样均值、对象计数与全量外推。
