@@ -1,9 +1,15 @@
 name: font-cns11643
 
-# 手動觸發：從全字庫開放下載伺服器取得資料，原樣作為 Release 附件發布。
+# 從全字庫開放下載伺服器取得資料，原樣作為 Release 附件發布。
 # 執行一開始即取得 UTC 時間，標題與 tag 全程沿用同一個時間戳。
+# 門禁只跟蹤本 workflow 文件自身：只有修改本文件或手動觸發才會執行，
+# 資料、README 等其他改動都不會觸發。
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/font-cns11643.yml'
   workflow_dispatch:
     inputs:
       base_url:
@@ -19,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CNS_BASE: ${{ inputs.base_url }}
+  CNS_BASE: ${{ inputs.base_url || 'https://data.cns11643.gov.tw/opendata' }}
   DATASET_URL: https://data.gov.tw/dataset/5961
 
 jobs:

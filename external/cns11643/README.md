@@ -36,7 +36,7 @@
 
 ## 發布方式
 
-workflow `font-cns11643` 僅支援手動觸發（`workflow_dispatch`）：
+workflow `font-cns11643` 的觸發門禁只跟蹤該 workflow 文件自身：推送修改 `.github/workflows/font-cns11643.yml` 到 `main` 時自動執行，也可手動觸發（`workflow_dispatch`）；修改本目錄、README 或其他檔案都不會觸發。執行規則：
 
 - 執行一開始（在 checkout 之前）先取得 UTC 時間，格式為 `YYYY-MM-DDThh:mm:ssZ`，並全程沿用。
 - Release 標題：`CNS11643中文標準交換碼全字庫 <執行時間>`，例如 `CNS11643中文標準交換碼全字庫 2026-12-03T04:15:30Z`。
