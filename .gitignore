@@ -23,6 +23,9 @@
 log/
 tmp/
 
+# Build outputs
+build/
+
 # Python caches
 __pycache__/
 *.py[cod]

@@ -1,16 +1,16 @@
 name: "Setup Font Build Environment"
 description: >
-  Checkout repository with all submodules initialized, set up a Python
-  toolchain, install font build dependencies, and verify that the upstream
-  patches tracked in src/FontCompiler/patches/ apply cleanly to external/.
+  Set up a Python toolchain, install font build dependencies, and — when Glyphs
+  compilation is enabled — initialize only the upstream fontmake/glyphsLib
+  submodules and apply the patches tracked in src/FontCompiler/patches/.
 
-  This is a composite action — drop it into any font-building job with a
-  single `uses` step. The build scripts themselves call apply_patches()
-  via FontCompiler.paths, so the explicit verify step here is purely a
-  fast-fail preflight.
+  The caller workflow must run actions/checkout first (local composite actions
+  are loaded from the workspace). This action deliberately does not initialize
+  font submodules: each workflow checks out the fonts it actually needs itself.
+  Patch application is owned here; downstream workflows only verify it.
 
   Use install-glyph-compile: false for "TTF 抽取 + 合并" 类字体（如 FulinScriptKai），
-  跳过 fontmake / skia-pathops / fontconfig；保留 patch 验证。
+  此时不拉取 fontmake/glyphsLib，也不安装 fontmake / skia-pathops / fontconfig。
 
 inputs:
   python-version:
@@ -26,11 +26,6 @@ inputs:
     required: false
     default: ""
 
-  checkout-fetch-depth:
-    description: "actions/checkout fetch-depth (0 for full history)"
-    required: false
-    default: "1"
-
   install-glyph-compile:
     description: >
       Whether to install fontmake / skia-pathops / fontconfig (needed for
@@ -42,11 +37,13 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Checkout repository and submodules
-      uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: ${{ inputs.checkout-fetch-depth }}
+    - name: Checkout upstream fontmake/glyphsLib submodules
+      if: ${{ inputs.install-glyph-compile == 'true' }}
+      shell: bash
+      run: |
+        git submodule update --init --depth 1 -- external/fontmake external/glyphsLib
+        test -d external/fontmake/Lib
+        test -d external/glyphsLib/Lib
 
     - name: Set up Python ${{ inputs.python-version }}
       uses: actions/setup-python@v5
@@ -67,19 +64,20 @@ runs:
           python -m pip install ${{ inputs.pip-packages }}
         fi
 
-    - name: Verify upstream patches apply cleanly
+    - name: Apply upstream patches
+      if: ${{ inputs.install-glyph-compile == 'true' }}
       shell: bash
       run: |
         PYTHONPATH=src python - <<'PY'
         import sys
         from FontCompiler.patch_utils import apply_patches
 
-        applied = apply_patches()
+        applied = apply_patches(require=True)
         if applied:
             print("Applied patches this run:")
             for name in applied:
                 print(f"  + {name}")
         else:
-            print("All patches already applied (idempotent check passed)")
-        print("Patch verification OK")
+            print("All patches already applied (idempotent)")
+        print("Patch bootstrap OK")
         PY

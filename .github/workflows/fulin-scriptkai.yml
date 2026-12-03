@@ -41,10 +41,22 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
       # ScriptKai 只做 TTF 抽取 + 合并，不需要 fontmake/skia-pathops
       - uses: ./.github/actions/setup-font-build
         with:
           install-glyph-compile: false
+
+      - name: Checkout FulinScriptKai submodules
+        shell: bash
+        run: |
+          git submodule update --init --depth 1 -- external/Cooper external/Chillkai
+          test -f external/Cooper/fonts/ttf/Cooper-Regular.ttf
+          test -f external/Chillkai/LICENSE
 
       - name: Download ChillKai release archive
         shell: bash

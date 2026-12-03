@@ -59,10 +59,22 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
       # ScriptKai 只做 TTF 抽取 + 合并，不需要 fontmake/skia-pathops
       - uses: ./.github/actions/setup-font-build
         with:
           install-glyph-compile: false
+
+      - name: Checkout FulinScriptKai submodules
+        shell: bash
+        run: |
+          git submodule update --init --depth 1 -- external/Cooper external/Chillkai
+          test -f external/Cooper/fonts/ttf/Cooper-Regular.ttf
+          test -f external/Chillkai/LICENSE
 
       - name: Download ChillKai release archive
         shell: bash
@@ -101,7 +113,36 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      # 复用组件负责 fontmake/glyphsLib 的 checkout 与 patch 应用
       - uses: ./.github/actions/setup-font-build
+
+      - name: Checkout FulinSemiFang submodules
+        shell: bash
+        run: |
+          git submodule update --init --depth 1 -- \
+            external/zhuque \
+            external/Gowun-Batang \
+            external/Alegreya
+          test -d external/zhuque/src/ZhuqueFangsong.glyphspackage
+          test -f external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
+          test -f external/Alegreya/OFL.txt
+
+      - name: Verify upstream patches are applied
+        shell: bash
+        run: |
+          PYTHONPATH=src python - <<'PY'
+          from FontCompiler.patch_utils import verify_patches
+
+          verified = verify_patches()
+          print("Upstream patches verified:")
+          for name in verified:
+              print(f"  - {name}")
+          PY
 
       - name: Build FulinSemiFang
         shell: bash

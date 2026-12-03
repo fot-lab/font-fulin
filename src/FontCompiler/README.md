@@ -114,11 +114,14 @@ python src/FulinScriptKai/build.py \
 
 第三方库不 fork、也不把改动提交到子模块，而是以 patch 文件随本项目追踪：
 
-- patch 存放于 `src/FontCompiler/patches/`，当前有三个：
+- patch 存放于 `src/FontCompiler/patches/`，当前有四个：
   - `glyphsLib-streaming-package-load.patch`：让 `glyphsLib.load()` 对 `.glyphspackage` 逐字形流式解析，修复约 320 MB 的中间 dict 峰值；输出字形顺序与内容与原实现一致。
   - `glyphsLib-streaming-ufo-write.patch`：`to_designspace(..., stream_ufo_dir=...)` 流式 UFO 物化——每个字形转换完立即用 fontTools `GlyphSet.writeGlyph` 落盘并从内存驱逐（置 `_GLYPH_NOT_LOADED`），GDEF 分类改用转换期收集的轻量元数据；仅支持 minimal=True、单 master、无 brace/bracket/color 层的字体，否则抛 `NotImplementedError`。
+  - `glyphsLib-streaming-pipeline.patch`：把 `stream_ufo_dir / stream_glyph_index / stream_glyph_meta` 贯通 `to_designspace` 的 builder 管线（font/features/groups/components 等），使各构建阶段都能读到流式元数据。
   - `fontmake-streaming-ufo-save.patch`：`build_master_ufos(..., stream_ufo_dir=...)` 接入流式物化；`save_ufo_as` 对已流式落盘的 UFO 改为原地保存剩余字体级数据后整体移动到最终路径，避免重写已落盘的 glif。
-- `src/FontCompiler/patch_utils.py` 在构建前用 `git apply` 幂等应用 patch 到 `external/glyphsLib` 工作树；`git apply --reverse --check` 成功即视为已应用，重复运行不会叠加。
+- `src/FontCompiler/patch_utils.py` 在构建前用 `git apply` 幂等应用 patch 到 `external/glyphsLib` 与 `external/fontmake` 工作树；`git apply --reverse --check` 成功即视为已应用，重复运行不会叠加。`apply_patches(require=True)` 供 CI 使用（子模块或 patch 缺失直接报错），`verify_patches()` 只读校验、不应用。
+- **CI 职责**：`.github/actions/setup-font-build` 统一 checkout `external/fontmake` 与 `external/glyphsLib` 并应用 patch；各字体 workflow 只 checkout 自己需要的字体子模块，随后调用 `verify_patches()` 做硬校验——校验失败直接退出，不在 workflow 侧重贴补丁兜底。
+
 - `src/FontCompiler/paths.py` 把 `external/fontmake/Lib` 与 `external/glyphsLib/Lib` **插到 `sys.path` 最前**（不再是 append），确保运行时导入的是打了 patch 的 external 源码，而不是 `.venv` 的 pip 包。CI 仍需 `pip install fontmake skia-pathops` 提供 `ufo2ft/openstep_plist` 等依赖。
 - 子模块工作树会保持 patch 后的未提交改动，**这是本地常态**：不用还原，也**不要**在 `external/*` 下 commit。只有需要验证 patch 能从干净状态重贴时（如 CI 模拟、patch 更新后），才临时 `git -C external/glyphsLib checkout -- Lib/glyphsLib/parser.py` 还原，再跑一次构建确认 `apply_patches()` 能干净应用。
 - 要更新 patch 时：修改子模块源码 → `git -C external/glyphsLib diff -- Lib/glyphsLib/parser.py > src/FontCompiler/patches/<name>.patch` → 在本地验证后随本项目提交 patch 文件。
