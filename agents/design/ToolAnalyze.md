@@ -15,6 +15,7 @@
 数据与判定：
 
 - 区块表来自 `data/Blocks-16.0.0.txt`（Unicode 16.0.0 Blocks.txt 原样落盘），覆盖 BMP、SMP、SIP、TIP、SSP、私用区与全部 CJK 扩展 A–I，不再维护手写子集。
+- `data/` 同时保存数据来源的许可与版权声明原件：`www.unicode.org_terms_of_use.html`、`www.unicode.org_copyright.html`（两地址当前返回同一份 Terms of Use 页面）。
 - 编码集按「地区 / 标准族」组织：GB 2312 / GBK / GB 18030（双字节 / 四字节 / 全量）、Big5 / Big5-HKSCS / CP950、JIS X 0201 / 0208 / 0212 / 0213、Shift_JIS / Shift_JIS-2004、EUC-JP / EUC-JIS-2004、KS X 1001 / EUC-KR / CP949 / Johab、ISO 8859 全系、Windows-1250–1258、KOI8-R/U、DOS 代码页、Mac 系列、TIS-620 / CP874 / Windows-1258。枚举方式是把候选字节序列交给 Python 解码器，能解码出的字符集合就是分母。
 - 运行环境没有编解码器的标准（VISCII、TCVN 5712、CNS 11643、ISCII）在 `--list` 里明确标注，不伪造覆盖率。
 - 覆盖率给两种分母：`span`（区块完整码位，含未分配）与 `assigned`（运行环境 `unicodedata` 已分配的码位）。后者随 Python 的 UCD 版本变化，比运行环境新的区块显示「—」。
