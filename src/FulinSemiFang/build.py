@@ -181,12 +181,15 @@ def _body_median(font: TTFont, predicate) -> tuple[float, float]:
 def scale_hangul_glyphs(
     font: TTFont, donor_path: Path, base_path: Path, logger: logging.Logger
 ) -> None:
-    """Scale donor Hangul outlines to the base Han ideograph body height.
+    """Scale donor Hangul outlines to the base Han ideograph body height, then
+    recentre the whole group on the Han body centre.
 
-    The x and y axes share one factor so Gowun's own aspect ratio survives; the
-    baseline stays at 0 and advance widths follow the same factor. The factor is
-    recomputed from the source fonts at build time instead of hardcoded, mirroring
-    the Simonetta digit treatment.
+    The x and y axes share one factor so Gowun's own aspect ratio survives;
+    advance widths follow the same factor. After scaling, a uniform vertical
+    shift moves every Hangul glyph together so the median body centre lines up
+    with the Han ideograph body centre — this closes the residual upward float
+    (bottom strokes sitting high, top-heavy look). Scale and shift are
+    recomputed from the source fonts at build time instead of hardcoded.
     """
     base = TTFont(str(base_path), lazy=True)
     donor = TTFont(str(donor_path), lazy=True)
@@ -198,6 +201,9 @@ def scale_hangul_glyphs(
             donor, lambda cp: 0xAC00 <= cp <= 0xD7A3
         )
         scale = (hx_top - hx_min) / (ko_top - ko_min)
+        hx_center = (hx_top + hx_min) / 2
+        ko_center_scaled = (ko_top + ko_min) / 2 * scale
+        dy = hx_center - ko_center_scaled
 
         donor_set = donor.getGlyphSet()
         glyf = font["glyf"]
@@ -211,7 +217,7 @@ def scale_hangul_glyphs(
             final_name = base_cmap[cp]
             pen = TTGlyphPen(None)
             donor_set[donor_name].draw(
-                TransformPen(pen, Transform(scale, 0, 0, scale, 0, 0))
+                TransformPen(pen, Transform(scale, 0, 0, scale, 0, dy))
             )
             glyph = pen.glyph()
             glyph.recalcBounds(glyf)
@@ -220,8 +226,9 @@ def scale_hangul_glyphs(
             hmtx.metrics[final_name] = (round(advance * scale), glyph.xMin)
 
         logger.info(
-            "韩文按汉字字面高度缩放 %.4f（汉字体高 %.0f / 韩文体高 %.0f）",
+            "韩文缩放 %.4f、整组下移 %.1f（汉字体高 %.0f / 韩文体高 %.0f，中心对齐）",
             scale,
+            dy,
             hx_top - hx_min,
             ko_top - ko_min,
         )
