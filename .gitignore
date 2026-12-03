@@ -1,0 +1,37 @@
+# IDE / editor local settings
+.trae/
+.workbuddy/
+.codebuddy/
+.vscode/
+*.code-workspace
+.idea/
+*.iml
+*.ipr
+*.iws
+.fleet/
+.vs/
+.settings/
+.project
+.classpath
+.factorypath
+.history/
+*.sublime-project
+*.sublime-workspace
+
+# Python virtual environments
+.venv/
+log/
+tmp/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/

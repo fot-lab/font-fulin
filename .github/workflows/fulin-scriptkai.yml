@@ -1,0 +1,96 @@
+name: Build FulinScriptKai
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'src/FulinScriptKai/**'
+      - 'src/FontCompiler/**'
+      - '.github/workflows/fulin-scriptkai.yml'
+      - '.github/workflows/build.yml'
+      - '.github/actions/setup-font-build/**'
+      - 'external/Cooper'
+      - 'external/Cooper/**'
+      - 'external/Chillkai'
+      - 'external/Chillkai/**'
+      - '!external/Chillkai-release/**'
+  pull_request:
+    paths:
+      - 'src/FulinScriptKai/**'
+      - 'src/FontCompiler/**'
+      - '.github/workflows/fulin-scriptkai.yml'
+      - '.github/actions/setup-font-build/**'
+      - 'external/Cooper'
+      - 'external/Cooper/**'
+      - 'external/Chillkai'
+      - 'external/Chillkai/**'
+      - '!external/Chillkai-release/**'
+  workflow_dispatch:
+
+concurrency:
+  group: fulin-scriptkai-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CHILLKAI_TAG: v2.000
+  CHILLKAI_REPO: Warren2060/Chillkai
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # ScriptKai 只做 TTF 抽取 + 合并，不需要 fontmake/skia-pathops
+      - uses: ./.github/actions/setup-font-build
+        with:
+          install-glyph-compile: false
+
+      - name: Download ChillKai release archive
+        shell: bash
+        run: |
+          base="https://github.com/${CHILLKAI_REPO}/releases/download/${CHILLKAI_TAG}"
+          curl -fL "$base/ChillKai.zip" -o /tmp/ChillKai.zip
+          sha256sum -c - <<'CHECKSUMS'
+          b2224fb5443ca933a5654f74c51b1c57724f9ee84e1fc5dbbd09a0201f3e86a8  /tmp/ChillKai.zip
+          CHECKSUMS
+          # 解压到 build.py 的 DEFAULT_CHILLKAI 路径
+          mkdir -p external/Chillkai-release/ChillKai
+          unzip -j -q /tmp/ChillKai.zip '*ChillKai.ttf' -d external/Chillkai-release/ChillKai/
+          test -f external/Chillkai-release/ChillKai/ChillKai.ttf
+
+      - name: Determine font version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "value=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build FulinScriptKai
+        shell: bash
+        run: |
+          # --chillkai / --cooper 均使用 build.py 默认值
+          python src/FulinScriptKai/build.py \
+            --output-dir dist \
+            --work-dir build/inputs/work \
+            --batch-size 500 \
+            --version "${{ steps.version.outputs.value }}"
+
+      - name: Stage license files
+        shell: bash
+        run: |
+          mkdir -p dist/licenses
+          cp OFL.txt dist/licenses/font-fulin-OFL.txt
+          cp external/Cooper/OFL.txt dist/licenses/Cooper-OFL.txt
+          cp external/Chillkai/LICENSE dist/licenses/ChillKai-LICENSE.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FulinScriptKai
+          path: dist/**
+          if-no-files-found: error

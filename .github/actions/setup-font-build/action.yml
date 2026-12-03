@@ -1,0 +1,85 @@
+name: "Setup Font Build Environment"
+description: >
+  Checkout repository with all submodules initialized, set up a Python
+  toolchain, install font build dependencies, and verify that the upstream
+  patches tracked in src/FontCompiler/patches/ apply cleanly to external/.
+
+  This is a composite action — drop it into any font-building job with a
+  single `uses` step. The build scripts themselves call apply_patches()
+  via FontCompiler.paths, so the explicit verify step here is purely a
+  fast-fail preflight.
+
+  Use install-glyph-compile: false for "TTF 抽取 + 合并" 类字体（如 FulinScriptKai），
+  跳过 fontmake / skia-pathops / fontconfig；保留 patch 验证。
+
+inputs:
+  python-version:
+    description: "Python version (passed to actions/setup-python)"
+    required: false
+    default: "3.12"
+
+  pip-packages:
+    description: >
+      Space-separated pip packages to install after the base setup.
+      fonttools is always installed; fontmake / skia-pathops / fontconfig
+      are only installed when install-glyph-compile is true.
+    required: false
+    default: ""
+
+  checkout-fetch-depth:
+    description: "actions/checkout fetch-depth (0 for full history)"
+    required: false
+    default: "1"
+
+  install-glyph-compile:
+    description: >
+      Whether to install fontmake / skia-pathops / fontconfig (needed for
+      Glyphs source compilation). "true" for SemiFang (Zhuque), "false"
+      for ScriptKai (TTF extract + merge).
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Checkout repository and submodules
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+        fetch-depth: ${{ inputs.checkout-fetch-depth }}
+
+    - name: Set up Python ${{ inputs.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install font build dependencies
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        # fonttools: always needed (TTFont 基础)
+        python -m pip install fonttools
+        # fontmake / skia-pathops / fontconfig: only for Glyphs 源码编译
+        if [ "${{ inputs.install-glyph-compile }}" = "true" ]; then
+          python -m pip install fontmake skia-pathops fontconfig
+        fi
+        if [ -n "${{ inputs.pip-packages }}" ]; then
+          python -m pip install ${{ inputs.pip-packages }}
+        fi
+
+    - name: Verify upstream patches apply cleanly
+      shell: bash
+      run: |
+        PYTHONPATH=src python - <<'PY'
+        import sys
+        from FontCompiler.patch_utils import apply_patches
+
+        applied = apply_patches()
+        if applied:
+            print("Applied patches this run:")
+            for name in applied:
+                print(f"  + {name}")
+        else:
+            print("All patches already applied (idempotent check passed)")
+        print("Patch verification OK")
+        PY
