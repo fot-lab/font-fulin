@@ -101,8 +101,7 @@ jobs:
         run: |
           python src/FulinArplKai/build.py \
             --faces SC-CN,TC-HK,TC-TW \
-            --output-dir dist \
-            --version "${{ steps.version.outputs.value }}"
+            --output-dir dist
 
       # Stage license files — dist/licenses 只进 artifact 不进 Release
       - name: Stage license files
