@@ -142,6 +142,7 @@ zhuque 现有的数字特性建立在 Alegreya 的多套数字变体上：默认
 - `onum`/`lnum`/`tnum`/`pnum` 打开后字形不变；`numr`/`dnom`/`subs`/`sups`/`sinf`/`frac` 仍能正常替换。
 - 用 `src/FontRender` 出「数字 + 汉字 + 西文字母」混排样张，对比替换前后的灰度、字距与基线；重点看数字与西文大写齐平后的观感、数字串略宽（+1.6%）、`1` 偏窄、`5` 偏高是否可接受。
 - 构建耗时与峰值内存不因数字替换明显上升；产物 `FulinSemiFang-Regular.ttf` 在 `name`、`OS/2`、`post` 上仍与既有产物一致。
+- `cmap` 只有 format 4 与 format 12 共 4 个子表（0/3、0/4、3/1、3/10），不出现 format 0/2/6/8/10/13/14。
 
 ## 上游字重与斜体统计
 
@@ -181,6 +182,31 @@ Gowun-Batang 虽有 Bold，但为保持中、西、韩三部分字重一一对�
 - **韩文只有字样级支持。** 共 110 个 `-ko` 字形（43 个整音节 + 67 个字母，如 가／각／그／글／한／정 等零星字样），远达不到韩文正文排版可用规模，故 FulinSemiFang 必须引入 Gowun-Batang 补齐韩文，而不能依赖 zhuque 自带的韩文部分。
 - 这 110 个韩文字形同样只有 Regular 一套，与上文「只做 Regular」的结论一致。
 - 数字不依赖 zhuque 的覆盖：U+0030–U+0039 这 10 个码位由 Simonetta 保证，zhuque 原有的 Alegreya 数字只作为保留变体存在。
+
+## cmap 子表：只支持 format 4 与 format 12
+
+**范围边界：成品 `cmap` 只认 format 4 与 format 12 两类子表，其余旧格式与兜底格式一律放弃支持。**
+
+实测现状（`FulinSemiFang-Regular.ttf`、`ZhuqueFangsong.ttf`、`GowunBatang-Regular-hangul.ttf` 三者一致）都只有 4 个子表，正好覆盖这两类格式：
+
+| 子表 | platformID / platEncID | 作用 |
+|---|---|---|
+| format 4 | 0 / 3（Unicode BMP） | BMP 码位映射，U+0000–U+FFFF |
+| format 12 | 0 / 4（Unicode full） | 全码位映射，含 U+10000 以上 |
+| format 4 | 3 / 1（Windows Unicode BMP） | 同上，Windows 侧记录 |
+| format 12 | 3 / 10（Windows Unicode full） | 同上，Windows 侧记录 |
+
+取舍理由：
+
+- format 4 + format 12 已能覆盖本项目全部码位（BMP 的汉字、假名、韩文音节、数字与西文，加上 format 12 对增补面的兜底），再加一类子表不带来任何可用码位。
+- 其余格式按用途分两类，都不维护：**旧格式** format 0（Mac Roman，仅 ≤ U+00FF）、format 2（High-byte）、format 6（trimmed table）、format 8（mixed 16/32）；**兜底/特殊格式** format 10（trimmed array）、format 13（many-to-one，常用于 last-resort 字体）、format 14（Unicode Variation Sequences，另一套语义）。
+- 放弃的含义是明确的：不为这些子表写入映射、不做正确性校验、也不做格式迁移。合并时 `_append_cmap_mapping` 只往受支持的子表里写；若某个码位在所有子表里都写不进去，`append_ttf` 直接抛错（`N 个码位没有可写入的 cmap 子表`），而不是悄悄落到某个旧格式里。当前上游与 donor 都只有 format 4/12，因此该分支从未触发。
+
+边界说明：
+
+- 本约束只管 `cmap` 的**子表格式**，与「哪些码位有映射」是两件事；码位覆盖见上一节。
+- `src/FontCompiler/merge.py` 的 `_supports_format` 目前仍保留了 format 0、6、13 三条旧分支（历史上兼容其他字体用）。它们不影响上述结论——现有链路里根本不出现这些子表——但属于待收敛项：政策定为只支持 4/12 后，这三条分支应一并删除，使「不支持」由代码而非仅由输入现状保证。
+- 不接受「加一个 format 0 或 13 兜底让老系统也能显示」这类做法：兜底子表只会掩盖映射错误，且 format 13 的 many-to-one 语义会让 `.notdef` 与真实字形混淆。
 
 ## CI 与发版（`.github/workflows/fulin-semifang.yml`）
 
