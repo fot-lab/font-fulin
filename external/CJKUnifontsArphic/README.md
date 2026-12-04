@@ -6,6 +6,30 @@
 - 抓取日期：2026-12-04
 - 许可说明：页面文本与其中提到的字体（AR PL UMing / AR PL UKai 等）适用 **Arphic Public License**，详见下文第 4 个文件
 
+## 打包产物（fonts-arphic-*.zip）
+
+由 Debian 上游源码包 `fonts-arphic-uming_0.2.20080216.2.orig.tar.bz2` / `fonts-arphic-ukai_0.2.20080216.2.orig.tar.bz2` 重新打包，只保留字体本体与许可证文本，去掉了 `.svn` 目录及各类 conf / README / PDF 等安装辅助文件。
+
+结构（两个 zip 相同）：
+
+```
+<uming|ukai>.ttc                      # 字体放在根目录
+license/big5/ARPHICPL.TXT
+license/english/ARPHICPL.TXT
+license/gb/ARPHICPL.TXT
+license/zh_CN.utf-8|UTF-8/ARPHICPL.txt
+license/zh_TW.utf-8|UTF-8/ARPHICPL.txt
+```
+
+- 上游该版本只提供 TrueType Collection（`.ttc`），源码包内**没有单独的 `.ttf`**；按需求原样保留 `.ttc`，未做拆分或格式转换。
+- 语言子目录名沿用上游原始大小写（uming 包为小写 `*.utf-8`，ukai 包为大写 `*.UTF-8`）。
+- 打包为可复现 zip：所有条目时间戳固定为 1980-01-01、权限固定 0644、`create_system=FAT`，不含本机路径、用户名等任何环境信息。
+
+| zip | 大小 | SHA-256 |
+| --- | --- | --- |
+| fonts-arphic-uming.zip | 10,263,865 B | `CA122E3396FAA57FA2FFBCFDF1EBEA3691A953251ECAC3E7028D24804A6B81AF` |
+| fonts-arphic-ukai.zip | 9,913,969 B | `79ADCFDAAD3EAB89BAC70E76AF684359CC87D1D1F3CD7BD295CB0DA5F37FCFF6` |
+
 ## 文件清单
 
 文件名规则：从域名开始，去掉协议前缀，用下划线替代斜杠。
