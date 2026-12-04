@@ -1,0 +1,646 @@
+#!/usr/bin/env python3
+"""Build FulinArplKai: 一个 glyf 池 + 多张 cmap，打成一个 TTC。
+
+三个混合面 SC-CN / TC-HK / TC-TW 的字形统一取自 TW-Kai，只有 conf 中列出的码位
+改从 AR PL UKai 取（默认 及 U+53CA、充 U+5145、关 U+5173）。池 = TW-Kai 全量
+字形（顺序原样）+ 追加的 UKai 字形；三面共用这一份池，只差 cmap 与 name。
+
+配置与代码解耦：每面一份 cmap_<face>_from_UKai.conf，加字只改 conf。
+
+用法：
+    python src/FulinArplKai/build.py --output-dir tmp/arplkai/dist
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import logging
+import re
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fontTools.ttLib import TTCollection, TTFont
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_TW_KAI = REPO_ROOT / "tmp" / "cns11643" / "extract" / "TW-Kai.ttf"
+DEFAULT_UKAI = REPO_ROOT / "tmp" / "cns11643" / "extract" / "ukai.ttc"
+DEFAULT_CONF_DIR = Path(__file__).resolve().parent
+
+FACES = ("SC-CN", "TC-HK", "TC-TW")
+UKAI_FACE_INDEX = {"CN": 0, "HK": 1, "TW": 2, "TWMBE": 3}
+# 面名缺省对应的 UKai 面，conf 里 ukai_face 可覆盖
+DEFAULT_UKAI_FACE = {"SC-CN": "CN", "TC-HK": "HK", "TC-TW": "TW"}
+
+# UKai → TW-Kai 的轮廓变换参数（baseline 不动 + 等比例缩放平移，让轮廓中心对齐、尺寸匹配）
+# scale = TW-Kai_height_mean / UKai_height_mean = TW-Kai_width_mean / UKai_width_mean ≈ 0.914
+# shift 用 center 对齐：cx_shift = cx_TW - cx_UK * scale，cy_shift = cy_TW - cy_UK * scale
+# （只按 height mean 算 scale 时 ratio≈0.983，width 多偏 1.7%，几乎可忽略，等比例更自然）
+UKAI_TRANSFORM_SCALE = (0.914434, 0.914434)   # (sx, sy)
+UKAI_TRANSFORM_SHIFT  = (+51.51, -65.78)      # (dx, dy) — 先 scale 后 shift，让 center_x/center_y 都对齐
+
+FAMILY_PREFIX = "FulinArplKai"
+TYPOGRAPHIC_FAMILY = "FulinArplKai"
+
+U_PLUS = re.compile(r"^[Uu]\+([0-9A-Fa-f]{4,6})$")
+KEY_VALUE = re.compile(r"^([A-Za-z_]+)\s*=\s*(\S+)$")
+LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
+
+
+@dataclass
+class Conf:
+    """一份面的取字配置。"""
+
+    face: str
+    ukai_face: str
+    codepoints: list[int] = field(default_factory=list)
+    source: Path | None = None
+
+
+def parse_conf(text: str, face: str) -> Conf:
+    """解析 conf 文本。`#` 起注释；`key = value` 只认 ukai_face；其余每行是字符或 U+XXXX。"""
+    ukai_face = DEFAULT_UKAI_FACE.get(face, "CN")
+    codepoints: list[int] = []
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        matched = KEY_VALUE.match(line)
+        if matched:
+            key, value = matched.group(1).lower(), matched.group(2)
+            if key == "ukai_face":
+                if value.upper() not in UKAI_FACE_INDEX:
+                    raise ValueError(
+                        f"{face} 第 {lineno} 行：ukai_face 只能是 "
+                        f"{'/'.join(UKAI_FACE_INDEX)}，收到 {value!r}"
+                    )
+                ukai_face = value.upper()
+            else:
+                raise ValueError(f"{face} 第 {lineno} 行：未知键 {key!r}")
+            continue
+        for token in line.split():
+            matched = U_PLUS.match(token)
+            if matched:
+                codepoints.append(int(matched.group(1), 16))
+                continue
+            for ch in token:
+                codepoints.append(ord(ch))
+    # 去重并保持书写顺序，便于产物可复现
+    seen: set[int] = set()
+    unique = [cp for cp in codepoints if not (cp in seen or seen.add(cp))]
+    return Conf(face=face, ukai_face=ukai_face, codepoints=unique)
+
+
+def load_conf(conf_dir: Path, face: str) -> Conf:
+    path = conf_dir / f"cmap_{face}_from_UKai.conf"
+    if not path.is_file():
+        raise FileNotFoundError(f"缺少配置：{path}")
+    conf = parse_conf(path.read_text(encoding="utf-8"), face)
+    conf.source = path
+    return conf
+
+
+def glyph_signature(src, name: str) -> str | None:
+    """简单字形的轮廓指纹，用于跨面去重；复合字形返回 None（不做去重）。"""
+    import hashlib
+
+    glyph = src["glyf"][name]
+    if glyph.isComposite():
+        return None
+    glyph.expand(src["glyf"])
+    glyph.recalcBounds(src["glyf"])
+    return hashlib.sha1(glyph.compile(src["glyf"])).hexdigest()
+
+
+def rename_glyphs(font, suffix: str, logger) -> dict[str, str]:
+    """把 font 中非保留字形重命名为 `<原名>.<suffix>`。
+
+    保留名（以 `.` 开头，如 `.notdef`）跳过不动，否则某些渲染引擎会硬编码找 `.notdef`。
+    同步更新 glyphOrder、glyf、hmtx、vmtx、cmap 子表、post（format 2.0 的 glyphNameIndex 和 names）。
+    返回 {原名: 新名} 映射表（保留名也映射到自己）。
+    """
+    rename_map: dict[str, str] = {}
+    new_order: list[str] = []
+    renamed_count = 0
+    for name in font.getGlyphOrder():
+        if name.startswith("."):
+            rename_map[name] = name
+            new_order.append(name)
+        else:
+            new_name = f"{name}.{suffix}"
+            rename_map[name] = new_name
+            new_order.append(new_name)
+            renamed_count += 1
+
+    # glyf（组件闭包里的引用也要换）
+    new_glyf = {}
+    for old, glyph in font["glyf"].glyphs.items():
+        if glyph.isComposite():
+            for component in glyph.components:
+                component.glyphName = rename_map[component.glyphName]
+        new_glyf[rename_map[old]] = glyph
+    font["glyf"].glyphs = new_glyf
+
+    # hmtx
+    new_hmtx = {}
+    for old, metric in font["hmtx"].metrics.items():
+        new_hmtx[rename_map[old]] = metric
+    font["hmtx"].metrics = new_hmtx
+
+    # vmtx（可选，TW-Kai 有，UKai 也有）
+    if "vmtx" in font:
+        new_vmtx = {}
+        for old, metric in font["vmtx"].metrics.items():
+            new_vmtx[rename_map[old]] = metric
+        font["vmtx"].metrics = new_vmtx
+
+    # cmap 子表逐一替换值
+    for sub in font["cmap"].tables:
+        sub.cmap = {cp: rename_map[name] for cp, name in sub.cmap.items()}
+
+    # post：fontTools encode_format_2_0 会**忽略** glyphNameIndex 和 names，
+    # 它自己从 ttFont.getGlyphOrder() 读名，用 standardGlyphOrder + extraNames 重建。
+    # 所以这里必须清掉 decode 时存的旧 extraNames / mapping，否则新旧混合会导致 index 溢出。
+    if "post" in font:
+        font["post"].extraNames = []
+        font["post"].mapping = {}
+        font["post"].glyphNameIndex = None
+        font["post"].names = None
+        font["post"].formatType = 2.0  # compile 时自动重建
+
+    font.setGlyphOrder(new_order)
+    logger.info("已改名 %d 字形（后缀 .%s），保留名 %d 个", renamed_count, suffix, len(new_order) - renamed_count)
+    return rename_map
+
+
+def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
+                 scale: tuple[float, float] = (1.0, 1.0),
+                 shift: tuple[float, float] = (0.0, 0.0)) -> str:
+    """把 src 中的字形（含组件闭包）复制进 pool，返回池内的新字形名。
+
+    变换：先递归导入 sub glyph（它们各自也会被变换），再把复合字形展平成 simple，
+    用 FreeType transform(scale, shift) 变换所有轮廓点。
+    """
+    if name in seen:
+        return seen[name]
+    seen[name] = new_name
+    glyph = copy.deepcopy(src["glyf"][name])
+
+    # 递归导入 sub glyph（它们自己也会被 scale+shift 变换）
+    if glyph.isComposite():
+        for component in glyph.components:
+            component.glyphName = import_glyph(
+                src, component.glyphName, pool, f"{component.glyphName}.ukai", seen,
+                scale, shift,
+            )
+        # 展平 composite，让 component 的轮廓变成 simple 的点
+        glyph.expand(src["glyf"])
+
+    # 对 simple glyph 做仿射变换：直接改轮廓点坐标
+    if not glyph.isComposite():
+        sx, sy = scale
+        dx, dy = shift
+        for attr in ("coordinates",):  # Glyph 对象的轮廓点容器
+            coords = getattr(glyph, attr, None)
+            if coords is None:
+                continue
+            for i in range(len(coords)):
+                coords[i] = (coords[i][0] * sx + dx, coords[i][1] * sy + dy)
+        # 更新 bbox 缓存（xMin/xMax/yMin/yMax）
+        if hasattr(glyph, "xMin") and len(glyph.coordinates) > 0:
+            xs = [c[0] for c in glyph.coordinates]
+            ys = [c[1] for c in glyph.coordinates]
+            glyph.xMin, glyph.xMax = min(xs), max(xs)
+            glyph.yMin, glyph.yMax = min(ys), max(ys)
+
+    pool["glyf"].glyphs[new_name] = glyph
+
+    # hmtx: advanceWidth 保持 src 的（水平字距不变），但 LSB 跟着轮廓 xMin 变
+    # LSB 是 origin(0) 到轮廓左边界 xMin 的距离；变换后 xMin' = xMin*sx + dx → LSB' = LSB*sx + dx
+    if "hmtx" in src:
+        adv, lsb = src["hmtx"].metrics[name]
+        sx, _ = scale
+        dx, _ = shift
+        lsb = lsb * sx + dx
+        pool["hmtx"].metrics[new_name] = (adv, lsb)
+
+    # vmtx 同理
+    if "vmtx" in src and "vmtx" in pool and name in src["vmtx"].metrics:
+        advv, tsb = src["vmtx"].metrics[name]
+        pool["vmtx"].metrics[new_name] = (advv, tsb)  # 先不动垂直 advance
+
+    order = pool.getGlyphOrder()
+    order.append(new_name)
+    pool.setGlyphOrder(order)
+    return new_name
+
+
+def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
+    """构造池：TW-Kai 全量（加 .twkai 后缀）+ 各面 conf 指定的 UKai 字形（加 .ukai 后缀）。返回 (pool, overrides, stats)。"""
+    from fontTools.ttLib import TTCollection, TTFont
+
+    pool = TTFont(str(tw_path))
+    rename_glyphs(pool, "twkai", logger)
+    base_order = list(pool.getGlyphOrder())
+    base_count = len(base_order)
+    logger.info("池基底 TW-Kai（已加 .twkai 后缀）：%d 字形", base_count)
+
+    collection = TTCollection(str(ukai_path), lazy=False)
+    overrides: dict[str, dict[int, str]] = {}
+    stats = {"base_glyphs": base_count, "imported": [], "missing": [], "deduplicated": 0}
+    by_signature: dict[str, str] = {}
+    reserved: set[str] = set(base_order)
+
+    for conf in confs:
+        face_index = UKAI_FACE_INDEX[conf.ukai_face]
+        donor = collection.fonts[face_index]
+        donor_cmap = donor.getBestCmap()
+        donor_name = donor["name"].getDebugName(1) or f"face{face_index}"
+        seen: dict[str, str] = {}
+        table: dict[int, str] = {}
+        for codepoint in conf.codepoints:
+            src_name = donor_cmap.get(codepoint)
+            if src_name is None:
+                logger.warning(
+                    "%s：U+%04X 在 %s 中不存在，保留 TW-Kai 原字形",
+                    conf.face,
+                    codepoint,
+                    donor_name,
+                )
+                stats["missing"].append({"face": conf.face, "codepoint": f"U+{codepoint:04X}"})
+                continue
+
+            # UKai 四面共用一份 glyf，同一字形会重复出现；按轮廓指纹复用池内副本
+            signature = glyph_signature(donor, src_name)
+            if signature is not None and signature in by_signature:
+                new_name = by_signature[signature]
+                stats["deduplicated"] += 1
+            else:
+                base = f"{src_name}.ukai"
+                new_name, suffix = base, 2
+                while new_name in reserved:
+                    new_name, suffix = f"{base}.{suffix}", suffix + 1
+                reserved.add(new_name)
+                import_glyph(donor, src_name, pool, new_name, seen,
+                             scale=UKAI_TRANSFORM_SCALE, shift=UKAI_TRANSFORM_SHIFT)
+                if signature is not None:
+                    by_signature[signature] = new_name
+            table[codepoint] = new_name
+            stats["imported"].append(
+                {
+                    "face": conf.face,
+                    "codepoint": f"U+{codepoint:04X}",
+                    "donor_face": donor_name,
+                    "from": src_name,
+                    "to": new_name,
+                }
+            )
+        overrides[conf.face] = table
+        logger.info(
+            "%s：从 %s 取 %d 个字形（配置 %d 个码位）",
+            conf.face,
+            donor_name,
+            len(table),
+            len(conf.codepoints),
+        )
+
+    stats["pool_glyphs"] = len(pool.getGlyphOrder())
+    pool["maxp"].numGlyphs = stats["pool_glyphs"]
+    return pool, overrides, stats
+
+
+def _align_metrics(pool, baseline_path: Path, logger) -> None:
+    """把 pool 的 hhea / OS/2 / head 水平+垂直度量覆盖为 baseline (TW-Kai) 的值。
+
+    只动排版相关的度量字段，不碰 checkSum / modified 等自动生成的。
+    """
+    bs = TTFont(str(baseline_path), lazy=False)
+
+    changed: list[str] = []
+
+    # --- hhea ---
+    hhea_src, hhea_dst = bs["hhea"], pool["hhea"]
+    for attr in ("ascent", "descent", "lineGap", "advanceWidthMax", "minLSB", "minRSB",
+                 "xMaxExtent", "caretOffset", "caretSlopeRise", "caretSlopeRun",
+                 "metricDataFormat"):
+        if getattr(hhea_dst, attr, None) != getattr(hhea_src, attr, None):
+            setattr(hhea_dst, attr, getattr(hhea_src, attr))
+            changed.append(f"hhea.{attr}")
+
+    # --- vhea（TW-Kai 有，pool 也有）---
+    if "vhea" in bs and "vhea" in pool:
+        vh_src, vh_dst = bs["vhea"], pool["vhea"]
+        for attr in ("ascent", "descent", "lineGap", "advanceHeightMax", "minTopSideBearing",
+                     "minBottomSideBearing", "yMaxExtent", "caretOffset",
+                     "caretSlopeRise", "caretSlopeRun", "metricDataFormat"):
+            if getattr(vh_dst, attr, None) != getattr(vh_src, attr, None):
+                setattr(vh_dst, attr, getattr(vh_src, attr))
+                changed.append(f"vhea.{attr}")
+
+    # --- OS/2 ---
+    os_src, os_dst = bs["OS/2"], pool["OS/2"]
+    for attr in ("sTypoAscender", "sTypoDescender", "sTypoLineGap",
+                 "usWinAscent", "usWinDescent",
+                 "sxHeight", "sCapHeight", "sLowerOpticalPointSize",
+                 "sUpperOpticalPointSize"):
+        if getattr(os_dst, attr, None) != getattr(os_src, attr, None):
+            setattr(os_dst, attr, getattr(os_src, attr))
+            changed.append(f"OS/2.{attr}")
+
+    # --- head ---
+    hd_src, hd_dst = bs["head"], pool["head"]
+    for attr in ("unitsPerEm", "xMin", "xMax", "yMin", "yMax"):
+        if attr == "unitsPerEm":
+            continue  # 这个不能改
+        if getattr(hd_dst, attr, None) != getattr(hd_src, attr, None):
+            setattr(hd_dst, attr, getattr(hd_src, attr))
+            changed.append(f"head.{attr}")
+
+    bs.close()
+
+    if changed:
+        logger.info("外框已对齐（从 TW-Kai 复制 %d 项）：%s", len(changed), ", ".join(changed))
+    else:
+        logger.info("外框度量与 TW-Kai 一致，无需对齐")
+
+
+def build_cmap(mapping: dict[int, str]):
+    """只生成格式 4（BMP）与格式 12（存在平面 1 以上码位时）的子表。"""
+    from fontTools.ttLib import newTable
+    from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+
+    cmap = newTable("cmap")
+    cmap.tableVersion = 0
+    bmp = {cp: name for cp, name in mapping.items() if 0 <= cp <= 0xFFFF}
+    full = mapping
+
+    def subtable(format_: int, platform_id: int, encoding_id: int, table: dict):
+        sub = CmapSubtable.newSubtable(format_)
+        sub.platformID = platform_id
+        sub.platEncID = encoding_id
+        sub.language = 0
+        sub.cmap = dict(table)
+        return sub
+
+    tables = [
+        subtable(4, 0, 3, bmp),
+        subtable(4, 3, 1, bmp),
+    ]
+    if any(cp > 0xFFFF for cp in full):
+        tables += [
+            subtable(12, 0, 4, full),
+            subtable(12, 3, 10, full),
+        ]
+    cmap.tables = tables
+    return cmap
+
+
+def set_names(font, family: str, style: str) -> None:
+    name_table = font["name"]
+    full = f"{family} {style}"
+    postscript = f"{family.replace(' ', '')}-{style.replace(' ', '')}"
+    values = {
+        1: family,
+        2: style,
+        3: f"{full};FulinArplKai",
+        4: full,
+        6: postscript,
+        16: TYPOGRAPHIC_FAMILY,
+        17: family[len(FAMILY_PREFIX) :].strip() or style,
+    }
+    for record in list(name_table.names):
+        if record.nameID in values:
+            name_table.names.remove(record)
+    for name_id, value in values.items():
+        name_table.setName(value, name_id, 3, 1, 0x409)
+        name_table.setName(value, name_id, 1, 0, 0)
+
+
+def make_face(pool_path: Path, face: str, overrides: dict[int, str], logger):
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(str(pool_path), lazy=False)
+    mapping = dict(font.getBestCmap())
+    for codepoint, glyph_name in overrides.items():
+        mapping[codepoint] = glyph_name
+    font["cmap"] = build_cmap(mapping)
+    set_names(font, f"{FAMILY_PREFIX} {face}", "Regular")
+    logger.info("%s：cmap %d 码位，覆盖 %d 个", face, len(mapping), len(overrides))
+    return font
+
+
+def save_ttc(fonts, output: Path) -> None:
+    from fontTools.ttLib import TTCollection
+
+    collection = TTCollection()
+    collection.fonts = fonts
+    output.parent.mkdir(parents=True, exist_ok=True)
+    collection.save(str(output), shareTables=True)
+
+
+def verify(output: Path, tw_path: Path, faces: dict[str, dict[int, str]], logger) -> dict:
+    """读回产物，逐面核对名称、cmap 子表格式与覆盖码位指向。"""
+    from fontTools.ttLib import TTCollection, TTFont
+
+    report = {"path": str(output), "size": output.stat().st_size, "faces": []}
+    base_font = TTFont(str(tw_path), lazy=True)
+    src_cmap = base_font.getBestCmap()
+    # 基底原名到 pool 名字的映射（非保留名加 .twkai 后缀，保留名保持不变）
+    src_name_map = {
+        name: name if name.startswith(".") else f"{name}.twkai"
+        for name in base_font.getGlyphOrder()
+    }
+    collection = TTCollection(str(output), lazy=False)
+    for index, font in enumerate(collection.fonts):
+        name = font["name"].getDebugName(1)
+        subtable_info = [
+            {
+                "platform": sub.platformID,
+                "encoding": sub.platEncID,
+                "format": sub.format,
+                "entries": len(sub.cmap),
+            }
+            for sub in font["cmap"].tables
+        ]
+        formats = {item["format"] for item in subtable_info}
+        best = font.getBestCmap()
+        overrides = []
+        for codepoint, glyph_name in faces.get(name.split()[-1], {}).items():
+            actual = best.get(codepoint)
+            original_name = src_cmap.get(codepoint)
+            differs = None
+            if actual and original_name:
+                differs = glyph_signature(font, actual) != glyph_signature(base_font, original_name)
+            overrides.append(
+                {
+                    "codepoint": f"U+{codepoint:04X}",
+                    "glyph": actual,
+                    "expected": glyph_name,
+                    "base_glyph": src_name_map.get(original_name, original_name),
+                    "differs_from_base": differs,
+                    "ok": actual == glyph_name,
+                }
+            )
+        diff = sum(
+            1
+            for cp, glyph in best.items()
+            if cp not in faces.get(name.split()[-1], {})
+            and src_name_map.get(src_cmap.get(cp)) != glyph
+        )
+        entry = {
+            "index": index,
+            "family": name,
+            "postscript": font["name"].getDebugName(6),
+            "glyphs": font["maxp"].numGlyphs,
+            "cmap_entries": len(best),
+            "subtables": subtable_info,
+            "formats_ok": formats <= {4, 12} and 4 in formats,
+            "overrides": overrides,
+            "untouched_codepoints_changed": diff,
+            "checks_ok": bool(
+                formats <= {4, 12}
+                and 4 in formats
+                and diff == 0
+                and all(item["ok"] for item in overrides)
+            ),
+        }
+        report["faces"].append(entry)
+        logger.info(
+            "面 %d %s：%d 字形 / %d 码位 / 子表 %s / 校验 %s",
+            index,
+            name,
+            entry["glyphs"],
+            entry["cmap_entries"],
+            ",".join(f"{i['platform']}-{i['encoding']}f{i['format']}" for i in subtable_info),
+            "通过" if entry["checks_ok"] else "失败",
+        )
+    collection.close()
+    return report
+
+
+def configure_logging(verbose: bool, log_file: Path | None) -> logging.Logger:
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if log_file:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format=LOG_FORMAT,
+        handlers=handlers,
+        force=True,
+    )
+    return logging.getLogger("FulinArplKai")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--tw-kai", type=Path, default=DEFAULT_TW_KAI, help="TW-Kai.ttf")
+    parser.add_argument("--ukai", type=Path, default=DEFAULT_UKAI, help="ukai.ttc")
+    parser.add_argument(
+        "--conf-dir", type=Path, default=DEFAULT_CONF_DIR, help="cmap_*.conf 所在目录"
+    )
+    parser.add_argument(
+        "--faces", default=",".join(FACES), help=f"参与构建的面，逗号分隔（默认 {','.join(FACES)}）"
+    )
+    parser.add_argument("--output-dir", type=Path, default=Path("tmp/arplkai/dist"))
+    parser.add_argument(
+        "--work-dir", type=Path, default=None, help="中间产物目录（默认 <output-dir>/work）"
+    )
+    parser.add_argument("--log-file", type=Path)
+    parser.add_argument("-v", "--verbose", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    logger = configure_logging(args.verbose, args.log_file)
+    started = time.perf_counter()
+
+    for label, path in (("TW-Kai", args.tw_kai), ("ukai.ttc", args.ukai)):
+        if not path.is_file():
+            raise FileNotFoundError(f"{label} 不存在：{path}")
+
+    faces = [item.strip() for item in args.faces.split(",") if item.strip()]
+    unknown = [face for face in faces if face not in FACES]
+    if unknown:
+        raise ValueError(f"未知面：{unknown}；可选 {FACES}")
+
+    confs = [load_conf(args.conf_dir.resolve(), face) for face in faces]
+    for conf in confs:
+        logger.info("配置 %s：ukai_face=%s，%d 个码位", conf.source.name, conf.ukai_face, len(conf.codepoints))
+
+    work_dir = args.work_dir or (args.output_dir / "work")
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    pool, overrides, stats = build_pool(
+        args.tw_kai.resolve(), args.ukai.resolve(), confs, logger
+    )
+
+    # ====== 溢出检测 + 外框对齐（以 TW-Kai hhea 为裁剪框） ======
+    # 从 baseline TW-Kai 读 hhea asc/desc 作为最终外框
+    baseline = TTFont(str(args.tw_kai), lazy=False)
+    bx_ascent = baseline["hhea"].ascent
+    bx_descent = baseline["hhea"].descent
+    logger.info("外框参考：TW-Kai hhea ascent=%d descent=%d (高 %d)",
+                bx_ascent, bx_descent, bx_ascent - bx_descent)
+    baseline.close()
+
+    # 检查 pool 里所有 donor 字形是否溢出
+    donor_names = [g for g in pool.getGlyphOrder() if g.endswith("ukai")]
+    overflowed: list[tuple[str, int, int, int, int]] = []  # (name, yMin, yMax, excess_top, excess_bot)
+    all_yMin, all_yMax = [], []
+    for name in donor_names:
+        if name not in pool["glyf"].glyphs:
+            continue
+        g = pool["glyf"][name]
+        yMin, yMax = g.yMin, g.yMax
+        all_yMin.append(yMin); all_yMax.append(yMax)
+        exc_top = max(0, yMax - bx_ascent)
+        exc_bot = max(0, bx_descent - yMin)
+        if exc_top or exc_bot:
+            overflowed.append((name, yMin, yMax, exc_top, exc_bot))
+
+    if overflowed:
+        logger.warning("⚠ donor 字形有 %d / %d 溢出（外框 ascent=%d descent=%d）：",
+                       len(overflowed), len(donor_names), bx_ascent, bx_descent)
+        for name, yMin, yMax, exc_top, exc_bot in overflowed[:20]:
+            parts = []
+            if exc_top: parts.append(f"上方 +{exc_top}")
+            if exc_bot: parts.append(f"下方 +{exc_bot}")
+            logger.warning("  %s: yMin=%d yMax=%d  %s", name, yMin, yMax, ", ".join(parts))
+        if len(overflowed) > 20:
+            logger.warning("  ... 还有 %d 个省略", len(overflowed) - 20)
+        logger.warning("  → 不修改任何表，等用户决定")
+    else:
+        logger.info("donor %d 字形全部在框内（yMin range [%d..%d], yMax range [%d..%d]）",
+                    len(donor_names), min(all_yMin), max(all_yMin), min(all_yMax), max(all_yMax))
+        # → 以 TW-Kai 度量更新 pool 的 hhea / OS/2 / head
+        _align_metrics(pool, args.tw_kai, logger)
+
+    pool_path = work_dir / "FulinArplKai-pool.ttf"
+    pool.save(str(pool_path))
+    logger.info("池落盘：%s（%d 字形，%.1f MB）", pool_path, stats["pool_glyphs"], pool_path.stat().st_size / 1e6)
+
+    fonts = [make_face(pool_path, face, overrides[face], logger) for face in faces]
+    output = args.output_dir.resolve() / "FulinArplKai.ttc"
+    save_ttc(fonts, output)
+    logger.info("TTC 落盘：%s（%.1f MB）", output, output.stat().st_size / 1e6)
+
+    report = verify(output, args.tw_kai.resolve(), overrides, logger)
+    report_path = work_dir / "verify-report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    logger.info("校验报告：%s", report_path)
+
+    ok = all(face["checks_ok"] for face in report["faces"])
+    logger.info("完成（%.1f 秒）：%s", time.perf_counter() - started, "全部通过" if ok else "存在失败项")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

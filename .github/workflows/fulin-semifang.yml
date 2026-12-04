@@ -195,28 +195,33 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/licenses
-          cp OFL.txt dist/OFL.txt
+          cp src/FulinSemiFang/OFL.txt dist/OFL.txt
           cp external/zhuque/LICENSE.txt dist/licenses/Zhuque.txt
           cp external/Alegreya/OFL.txt dist/licenses/Alegreya.txt
           cp external/Gowun-Batang/OFL.txt dist/licenses/Gowun-Batang.txt
           cp external/simonetta/OFL.txt dist/licenses/Simonetta.txt
 
-      # 发版资产只保留编译成品 Regular TTF 的 zip，不打包 licenses 等
-      - name: Pack release asset
+      # 发版资产：zip 内含字体+README+LICENSE；asset 额外独立放 README 与许可原文
+      - name: Pack release assets
         shell: bash
         run: |
           mkdir -p release-assets
+          cp src/FulinSemiFang/README.md release-assets/README.md
+          cp src/FulinSemiFang/OFL.txt release-assets/SIL_OpenFontLicense_1.1.TXT
+          cp src/FulinSemiFang/OFL.txt release-assets/LICENSE.TXT
+
           python - <<'PY'
           import zipfile
           from pathlib import Path
 
-          source = Path("dist/FulinSemiFang-Regular.ttf")
           target = Path("release-assets/FulinSemiFang-Regular.zip")
           with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-              archive.write(source, arcname=source.name)
+              archive.write("dist/FulinSemiFang-Regular.ttf", arcname="FulinSemiFang-Regular.ttf")
+              archive.write("release-assets/README.md", arcname="README.md")
+              archive.write("release-assets/LICENSE.TXT", arcname="LICENSE.TXT")
           with zipfile.ZipFile(target) as archive:
               for info in archive.infolist():
-                  print(f"{info.filename}: {info.file_size} bytes")
+                  print(f"  zip/{info.filename}: {info.file_size} bytes")
           PY
 
       - uses: actions/upload-artifact@v4
@@ -251,7 +256,10 @@ jobs:
 
           - 字体版本：$VERSION
           - 构建提交：$GITHUB_SHA
-          - 附件：FulinSemiFang-Regular.zip（仅含编译成品 FulinSemiFang-Regular.ttf）
+          - 附件：
+            - FulinSemiFang-Regular.zip（内含 FulinSemiFang-Regular.ttf + README.md + LICENSE.TXT）
+            - README.md（署名与来源声明）
+            - SIL_OpenFontLicense_1.1.TXT（SIL Open Font License 1.1 原文）
 
           中文与日文假名来自 zhuque（朱雀仿宋），西文字母与标点沿用其内置 Alegreya，
           阿拉伯数字 U+0030–U+0039 取 Simonetta Regular 的等高数字（按 zhuque 西文大写高度 646/1391 缩放），
@@ -266,8 +274,10 @@ jobs:
           STAMP: ${{ needs.build.outputs.stamp }}
         run: |
           set -euo pipefail
-          # 发版 job 不 checkout，gh 无法从工作区推断仓库，必须显式 --repo
-          gh release create "$TAG" artifact/release-assets/FulinSemiFang-Regular.zip \
+          gh release create "$TAG" \
+            artifact/release-assets/FulinSemiFang-Regular.zip \
+            artifact/release-assets/README.md \
+            artifact/release-assets/SIL_OpenFontLicense_1.1.TXT \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "FulinSemiFang $STAMP" \

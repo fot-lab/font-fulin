@@ -96,7 +96,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/licenses
-          cp OFL.txt dist/licenses/font-fulin-OFL.txt
+          cp src/FulinSemiFang/OFL.txt dist/licenses/font-fulin-OFL.txt
           cp external/Cooper/OFL.txt dist/licenses/Cooper-OFL.txt
           cp external/Chillkai/LICENSE dist/licenses/ChillKai-LICENSE.txt
 

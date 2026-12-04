@@ -1,0 +1,201 @@
+name: Build FulinArplKai
+
+# 门禁说明：
+# - 触发路径覆盖 FulinArplKai 源码、构建组件、外部 UKai 压缩包及 workflow 自身。
+# - PR 只构建不发版；main push 与手动触发才发版。
+# - 发版标题用 UTC 时间（FulinArplKai 2026-12-04T15:00:00Z），
+#   tag 统一为小写字样 + 连字符：fulinarplkai-20261204T150000Z。
+#
+# 输入来源：
+# - TW-Kai：从仓库自身的 CNS11643 release 下载 Fonts_Kai.zip，
+#   链接清单在 src/FulinArplKai/fonts-cns11643-links.txt，
+#   由 links.py 解析为 https://github.com/$GITHUB_REPOSITORY/releases/download/<tag>/<asset>。
+# - UKai：external/CJKUnifontsArphic/fonts-arphic-ukai.zip 已随仓库提交，CI 运行时解压。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/FulinArplKai/**'
+      - '.github/workflows/fulin-arplkai.yml'
+      - '.github/actions/setup-font-build/**'
+      - 'external/CJKUnifontsArphic/**'
+  pull_request:
+    paths:
+      - 'src/FulinArplKai/**'
+      - '.github/workflows/fulin-arplkai.yml'
+      - '.github/actions/setup-font-build/**'
+      - 'external/CJKUnifontsArphic/**'
+  workflow_dispatch:
+
+concurrency:
+  group: fulin-arplkai-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      stamp: ${{ steps.stamp.outputs.value }}
+      tag: ${{ steps.stamp.outputs.tag }}
+
+    steps:
+      - name: Stamp run time
+        id: stamp
+        shell: bash
+        run: |
+          stamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          tag="fulinarplkai-$(date -u +'%Y%m%dT%H%M%SZ')"
+          {
+            echo "value=$stamp"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release title: FulinArplKai $stamp"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      # ArplKai 只读现成 sfnt，不需要 fontmake/glyphsLib 或 skia-pathops
+      - uses: ./.github/actions/setup-font-build
+        with:
+          install-glyph-compile: false
+
+      # CJKUnifontsArphic 不是 submodule，fonts-arphic-ukai.zip 已提交在仓库中
+      - name: Verify UKai zip present
+        shell: bash
+        run: |
+          test -f external/CJKUnifontsArphic/fonts-arphic-ukai.zip
+          echo "UKai zip: $(stat -c%s external/CJKUnifontsArphic/fonts-arphic-ukai.zip) bytes"
+
+      - name: Fetch TW-Kai + extract UKai
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=src python src/FulinArplKai/fetch_assets.py \
+            --only Fonts_Kai.zip \
+            --dest tmp/cns11643/extract
+
+      - name: Verify inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f tmp/cns11643/extract/TW-Kai.ttf
+          test -f tmp/cns11643/extract/ukai.ttc
+          echo "TW-Kai: $(stat -c%s tmp/cns11643/extract/TW-Kai.ttf) bytes"
+          echo "ukai.ttc: $(stat -c%s tmp/cns11643/extract/ukai.ttc) bytes"
+
+      - name: Determine font version
+        id: version
+        shell: bash
+        run: |
+          echo "value=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build FulinArplKai
+        shell: bash
+        run: |
+          python src/FulinArplKai/build.py \
+            --faces SC-CN,TC-HK,TC-TW \
+            --output-dir dist \
+            --version "${{ steps.version.outputs.value }}"
+
+      # Stage license files — dist/licenses 只进 artifact 不进 Release
+      - name: Stage license files
+        shell: bash
+        run: |
+          mkdir -p dist/licenses
+          cp src/FulinArplKai/ARPHIC_PUBLIC_LICENSE_1999.TXT dist/licenses/ARPHIC_PUBLIC_LICENSE_1999.TXT
+          cp src/FulinArplKai/OGDL_TW_LICENSE_1.0.TXT dist/licenses/OGDL_TW_LICENSE_1.0.TXT
+          cp external/CJKUnifontsArphic/LICENSE.TXT dist/licenses/CJKUnifontsArphic-LICENSE.TXT
+
+      # 发版资产：zip 内含 TTC+README+LICENSE；asset 额外独立放 README 与许可原文
+      - name: Pack release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+
+          cp src/FulinArplKai/README.md release-assets/README.md
+          cp src/FulinArplKai/ARPHIC_PUBLIC_LICENSE_1999.TXT \
+             release-assets/ARPHIC_PUBLIC_LICENSE_1999.TXT
+          cp src/FulinArplKai/ARPHIC_PUBLIC_LICENSE_1999.TXT \
+             release-assets/LICENSE.TXT
+
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          target = Path("release-assets/FulinArplKai.ttc.zip")
+          with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              archive.write("dist/FulinArplKai.ttc", arcname="FulinArplKai.ttc")
+              archive.write("release-assets/README.md", arcname="README.md")
+              archive.write("release-assets/LICENSE.TXT", arcname="LICENSE.TXT")
+          with zipfile.ZipFile(target) as archive:
+              for info in archive.infolist():
+                  print(f"  zip/{info.filename}: {info.file_size} bytes")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FulinArplKai
+          path: |
+            dist/
+            release-assets/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FulinArplKai
+          path: artifact
+
+      - name: Write release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          STAMP: ${{ needs.build.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## FulinArplKai $STAMP
+
+          - 字体版本：$VERSION
+          - 构建提交：$GITHUB_SHA
+          - 附件：
+            - FulinArplKai.ttc.zip（内含 FulinArplKai.ttc + README.md + LICENSE.TXT）
+            - README.md（署名与来源声明）
+            - ARPHIC_PUBLIC_LICENSE_1999.TXT（ARPHIC PUBLIC LICENSE 1999 原文）
+
+          三个混合面统一以 TW-Kai（CNS 11643 标准字形，依 OGDL 1.0 提供）为基底，
+          仅「及 / 充 / 关」三字改取 AR PL UKai 对应地区面的轮廓（依 ARPL 1999 提供，
+          已做等比例缩放 + 平移变换，外框统一对齐 TW-Kai hhea）。
+          本字体包以 ARPHIC PUBLIC LICENSE 1999 发布。
+          EOF
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          STAMP: ${{ needs.build.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            artifact/release-assets/FulinArplKai.ttc.zip \
+            artifact/release-assets/README.md \
+            artifact/release-assets/ARPHIC_PUBLIC_LICENSE_1999.TXT \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "FulinArplKai $STAMP" \
+            --notes-file release-notes.md

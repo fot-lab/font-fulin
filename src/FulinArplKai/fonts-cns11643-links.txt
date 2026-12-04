@@ -1,0 +1,2 @@
+../releases/download/cns11643-20261204T043850Z/Fonts_Kai.zip
+../releases/download/cns11643-20261204T043850Z/Fonts_Sung.zip
