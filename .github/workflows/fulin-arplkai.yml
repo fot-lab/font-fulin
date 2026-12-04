@@ -18,13 +18,11 @@ on:
     paths:
       - 'src/FulinArplKai/**'
       - '.github/workflows/fulin-arplkai.yml'
-      - '.github/actions/setup-font-build/**'
       - 'external/CJKUnifontsArphic/**'
   pull_request:
     paths:
       - 'src/FulinArplKai/**'
       - '.github/workflows/fulin-arplkai.yml'
-      - '.github/actions/setup-font-build/**'
       - 'external/CJKUnifontsArphic/**'
   workflow_dispatch:
 
@@ -61,10 +59,16 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      # ArplKai 只读现成 sfnt，不需要 fontmake/glyphsLib 或 skia-pathops
-      - uses: ./.github/actions/setup-font-build
+      # ArplKai 只读现成 sfnt，依赖极小：Python + fonttools 即够
+      - uses: actions/setup-python@v5
         with:
-          install-glyph-compile: false
+          python-version: "3.12"
+
+      - name: Install fonttools
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install fonttools==4.69.1
 
       # CJKUnifontsArphic 不是 submodule，fonts-arphic-ukai.zip 已提交在仓库中
       - name: Verify UKai zip present
