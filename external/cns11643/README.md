@@ -2,7 +2,7 @@
 
 本目錄對應政府資料開放平台資料集「[CNS11643中文標準交換碼全字庫（簡稱全字庫）](https://data.gov.tw/dataset/5961)」。
 
-資料由 GitHub Actions workflow [`font-cns11643`](../../.github/workflows/font-cns11643.yml) 在每次執行時直接從全字庫開放下載伺服器取得，**原樣保存**：不解壓、不改名、不重新打包，並以 Release 附件的形式發布。本機與版本庫不保存下載檔案，目錄中只保留本說明文件。
+資料由 GitHub Actions workflow [`font-cns11643`](../../.github/workflows/font-cns11643.yml) 在每次執行時直接從全字庫開放下載伺服器取得，**原樣保存**：不解壓、不改名、不重新打包，並以 Release 附件的形式發布。本機與版本庫不保存下載檔案；本說明文件只留在版本庫，不隨 Release 分發。
 
 ## 檔案與中文名稱
 
@@ -41,10 +41,9 @@ workflow `font-cns11643` 的觸發門禁只跟蹤該 workflow 文件自身：推
 - 執行一開始（在 checkout 之前）先取得 UTC 時間，格式為 `YYYY-MM-DDThh:mm:ssZ`，並全程沿用。
 - Release 標題：`CNS11643中文標準交換碼全字庫 <執行時間>`，例如 `CNS11643中文標準交換碼全字庫 2026-12-03T04:15:30Z`。
 - Release tag：`cns11643-<執行時間>`（把時間中的 `-`、`:` 去掉，例如 `cns11643-20261203T041530Z`），因為 Git 的 ref 名稱不允許冒號。
-- 附件即上表 7 個原始檔案，另附本說明文件與 `SHA256SUMS.txt`。
+- 附件即上表 7 個原始檔案，另附 `SHA256SUMS.txt` 校驗和；本說明文件不作為附件。
 
 ## 相關連結
 
 - 資料集頁面：<https://data.gov.tw/dataset/5961>
 - 全字庫網站：<https://www.cns11643.gov.tw>
-- 全字庫客服：<cnscode@cmex.org.tw>，電話 (02)2598-7557 轉 136

@@ -105,7 +105,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          cp -a external/cns11643/. release-assets/
+
+          # README 只留在仓库，不随 Release 分发
+          files=(
+            release.txt
+            Fonts_Sung.zip
+            Fonts_Kai.zip
+            MapingTables.zip
+            Properties.zip
+            Voice.zip
+            OpenDataFilesList.csv
+          )
+          for name in "${files[@]}"; do
+            cp "external/cns11643/$name" "release-assets/$name"
+          done
 
           # 校验和另存为单独附件，不修改原始文件
           (
@@ -129,7 +142,7 @@ jobs:
           - 下載來源：$CNS_BASE
           - 取得時間（UTC）：$STAMP
 
-          附件為全字庫開放下載伺服器的原始檔案，未解壓、未改名、未重新打包；另附 \`README.md\` 說明各檔案的中文名稱與連結，以及 \`SHA256SUMS.txt\` 校驗和。
+          附件為全字庫開放下載伺服器的原始檔案，未解壓、未改名、未重新打包；另附 \`SHA256SUMS.txt\` 校驗和。
 
           授權：政府資料開放授權條款－第1版 或 開源字型授權條款 OFL 1.1（二擇一）。
           EOF
