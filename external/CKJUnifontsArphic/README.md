@@ -60,20 +60,20 @@
 - 已知问题：部分软件无法正确从 .ttc 中选择所需字面（例如 imlib2，已有补丁）。
 - 提供各版本的 Tarball 与 deb 包下载入口（按地区分 DE / TW / UK / US 分支）。
 
-### 3.1 源码包直链（Ubuntu 归档）
+### 3.1 源码包直链（Debian 归档）
 
-wiki 上的 Tarball 入口不稳定或已失效，下面两个是 Ubuntu `us.archive.ubuntu.com` 上保留的 0.2.20080216.1 上游源码包，可直接下载：
+wiki 上的 Tarball 入口不稳定或已失效，下面两个是 Debian `ftp.debian.org` 上保留的 **0.2.20080216.2** 上游源码包（比 wiki 上的 0.2.20080216.1 多一次修订），可直接下载：
 
 | 字体包 | 直链 |
 | --- | --- |
-| ttf-arphic-uming（AR PL UMing 明体） | http://us.archive.ubuntu.com/ubuntu/pool/main/t/ttf-arphic-uming/ttf-arphic-uming_0.2.20080216.1.orig.tar.gz |
-| ttf-arphic-ukai（AR PL UKai 楷体） | http://us.archive.ubuntu.com/ubuntu/pool/main/t/ttf-arphic-ukai/ttf-arphic-ukai_0.2.20080216.1.orig.tar.gz |
+| fonts-arphic-uming（AR PL UMing 明体） | https://ftp.debian.org/debian/pool/main/f/fonts-arphic-uming/fonts-arphic-uming_0.2.20080216.2.orig.tar.bz2 |
+| fonts-arphic-ukai（AR PL UKai 楷体） | https://ftp.debian.org/debian/pool/main/f/fonts-arphic-ukai/fonts-arphic-ukai_0.2.20080216.2.orig.tar.bz2 |
 
 说明：
 
-- `orig.tar.gz` 是打包前的上游原始发行包，解压后即为该版本的字体源码（.sfd/.ttc 等），不含 Debian/Ubuntu 的补丁与打包脚本；对应发行版的 `debian/` 补丁需另取 `.debian.tar.gz`。
+- `orig.tar.bz2` 是打包前的上游原始发行包，解压后即为该版本的字体源码（.sfd/.ttc 等），不含 Debian 的补丁与打包脚本；对应发行版的 `debian/` 补丁需另取 `.debian.tar.xz`。
+- Debian 自 0.2.20080216.2 起包名由 `ttf-arphic-*` 改为 `fonts-arphic-*`，上一版 0.2.20080216.1 的旧包名在 Ubuntu 归档中，且 `us.archive.ubuntu.com` 上的旧路径 2026-12-04 实测已返回 404。
 - 包里的字体仍受 **Arphic Public License** 约束，取用与再分发时按第 4 节履行义务（保留 `ARPHICPL.TXT`、标注修改、修改成果自由可得）。
-- 实测记录：2026-12-04 对该路径发 HEAD 请求返回 **404**，说明 `us.archive.ubuntu.com` 上这两个老包可能已下线；如确认失效，可改试 `old-releases.ubuntu.com` 的同路径，或回到 wiki Download 页的 Tarball 入口。
 
 ### 4. Arphic Public License（文泉驿/文鼎公眾授權）
 
