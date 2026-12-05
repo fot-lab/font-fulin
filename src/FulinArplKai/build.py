@@ -28,7 +28,13 @@ from fontTools.ttLib import TTCollection, TTFont
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TW_KAI = REPO_ROOT / "tmp" / "cns11643" / "extract" / "TW-Kai.ttf"
 DEFAULT_UKAI = REPO_ROOT / "tmp" / "cns11643" / "extract" / "ukai.ttc"
+DEFAULT_EXT_B = REPO_ROOT / "tmp" / "cns11643" / "extract" / "TW-Kai-Ext-B.ttf"
+DEFAULT_EXT_G = REPO_ROOT / "tmp" / "cns11643" / "extract" / "TW-Kai-Ext-G.ttf"
 DEFAULT_CONF_DIR = Path(__file__).resolve().parent
+
+EXT_SUFFIX_B = "tkextb"
+EXT_SUFFIX_G = "tkextg"
+EXT_FACE_NAME = "Ext"
 
 FACES = ("SC-CN", "TC-HK", "TC-TW")
 UKAI_FACE_INDEX = {"CN": 0, "HK": 1, "TW": 2, "TWMBE": 3}
@@ -432,6 +438,66 @@ def make_face(pool_path: Path, face: str, overrides: dict[int, str], logger):
     return font
 
 
+def build_ext_face(extb_path: Path, extg_path: Path, logger):
+    """构建 Ext 独立面：TW-Kai-Ext-B.ttf（.tkextb 后缀）+ TW-Kai-Ext-G.ttf（.tkextg 后缀）合并。
+
+    Ext-B 做基底（完整 glyf + cmap），Ext-G 的 glyf/hmtx/vmtx 全部追加（名字已带后缀不会冲突），
+    cmap 只加 Ext-G 里 plane>0 的条目（Ext-G 的 BMP 部分已被 Ext-B 覆盖且字形名不同）。
+    总字形 ~51K，远低于 uint16 上限 65,535。
+    """
+    extb = TTFont(str(extb_path), lazy=False)
+    extg = TTFont(str(extg_path), lazy=False)
+
+    rename_glyphs(extb, EXT_SUFFIX_B, logger)
+    rename_glyphs(extg, EXT_SUFFIX_G, logger)
+
+    # 1. 合并 glyf：Ext-G 的字形全部追加（后缀已改，名字不会和 Ext-B 冲突）
+    for name, glyph in extg["glyf"].glyphs.items():
+        extb["glyf"].glyphs[name] = copy.deepcopy(glyph)
+
+    # 2. 合并 hmtx / vmtx
+    for name, metric in extg["hmtx"].metrics.items():
+        extb["hmtx"].metrics[name] = metric
+    if "vmtx" in extb and "vmtx" in extg:
+        for name, metric in extg["vmtx"].metrics.items():
+            extb["vmtx"].metrics[name] = metric
+
+    # 3. 合并 glyphOrder（Ext-B 原有顺序 + Ext-G 追加，去重）
+    extb_order = list(extb.getGlyphOrder())
+    extg_order = list(extg.getGlyphOrder())
+    combined_order = extb_order + [g for g in extg_order if g not in set(extb_order)]
+    extb.setGlyphOrder(combined_order)
+
+    # 4. 合并 cmap：Ext-B 全量 + Ext-G 的 plane>0 码位
+    merged_map = dict(extb.getBestCmap())
+    extg_cmap = extg.getBestCmap()
+    added_bmp = 0
+    added_nonbmp = 0
+    for cp, nm in extg_cmap.items():
+        if cp > 0xFFFF:
+            merged_map[cp] = nm
+            added_nonbmp += 1
+        elif cp not in merged_map:
+            # BMP 里 Ext-G 独有（实际应该没有，但保险起见）
+            merged_map[cp] = nm
+            added_bmp += 1
+
+    extb["cmap"] = build_cmap(merged_map)
+    extb["maxp"].numGlyphs = len(combined_order)
+
+    # 5. 命名
+    set_names(extb, f"{FAMILY_PREFIX} {EXT_FACE_NAME}", "Regular")
+
+    logger.info(
+        "Ext 面：Ext-B (%d) + Ext-G (%d) → glyf %d 字形，cmap %d 码位（追加 plane>0: %d）",
+        len(extb_order), len(extg_order),
+        len(combined_order), len(merged_map), added_nonbmp,
+    )
+
+    extg.close()
+    return extb
+
+
 def save_ttc(fonts, output: Path) -> None:
     from fontTools.ttLib import TTCollection
 
@@ -456,6 +522,8 @@ def verify(output: Path, tw_path: Path, faces: dict[str, dict[int, str]], logger
     collection = TTCollection(str(output), lazy=False)
     for index, font in enumerate(collection.fonts):
         name = font["name"].getDebugName(1)
+        face_key = name.split()[-1]  # "FulinArplKai SC-CN" → "SC-CN", "FulinArplKai Ext" → "Ext"
+        is_ext = (face_key == EXT_FACE_NAME)
         subtable_info = [
             {
                 "platform": sub.platformID,
@@ -467,46 +535,68 @@ def verify(output: Path, tw_path: Path, faces: dict[str, dict[int, str]], logger
         ]
         formats = {item["format"] for item in subtable_info}
         best = font.getBestCmap()
-        overrides = []
-        for codepoint, glyph_name in faces.get(name.split()[-1], {}).items():
-            actual = best.get(codepoint)
-            original_name = src_cmap.get(codepoint)
-            differs = None
-            if actual and original_name:
-                differs = glyph_signature(font, actual) != glyph_signature(base_font, original_name)
-            overrides.append(
-                {
-                    "codepoint": f"U+{codepoint:04X}",
-                    "glyph": actual,
-                    "expected": glyph_name,
-                    "base_glyph": src_name_map.get(original_name, original_name),
-                    "differs_from_base": differs,
-                    "ok": actual == glyph_name,
-                }
+        # 面里是否有非 BMP 码位 → 需要 fmt12
+        has_nonbmp = any(cp > 0xFFFF for cp in best)
+
+        if is_ext:
+            # Ext 面：基底不是 TW-Kai，不做 src_cmap 对比
+            num_glyphs = font["maxp"].numGlyphs
+            num_glyphs_ok = 10000 < num_glyphs < 65535
+            formats_ok = formats <= {4, 12} and 4 in formats and (12 in formats if has_nonbmp else True)
+            entry = {
+                "index": index,
+                "family": name,
+                "postscript": font["name"].getDebugName(6),
+                "glyphs": num_glyphs,
+                "cmap_entries": len(best),
+                "subtables": subtable_info,
+                "formats_ok": formats_ok,
+                "num_glyphs_ok": num_glyphs_ok,
+                "is_ext_face": True,
+                "checks_ok": formats_ok and num_glyphs_ok,
+            }
+        else:
+            overrides = []
+            for codepoint, glyph_name in faces.get(face_key, {}).items():
+                actual = best.get(codepoint)
+                original_name = src_cmap.get(codepoint)
+                differs = None
+                if actual and original_name:
+                    differs = glyph_signature(font, actual) != glyph_signature(base_font, original_name)
+                overrides.append(
+                    {
+                        "codepoint": f"U+{codepoint:04X}",
+                        "glyph": actual,
+                        "expected": glyph_name,
+                        "base_glyph": src_name_map.get(original_name, original_name),
+                        "differs_from_base": differs,
+                        "ok": actual == glyph_name,
+                    }
+                )
+            diff = sum(
+                1
+                for cp, glyph in best.items()
+                if cp not in faces.get(face_key, {})
+                and src_name_map.get(src_cmap.get(cp)) != glyph
             )
-        diff = sum(
-            1
-            for cp, glyph in best.items()
-            if cp not in faces.get(name.split()[-1], {})
-            and src_name_map.get(src_cmap.get(cp)) != glyph
-        )
-        entry = {
-            "index": index,
-            "family": name,
-            "postscript": font["name"].getDebugName(6),
-            "glyphs": font["maxp"].numGlyphs,
-            "cmap_entries": len(best),
-            "subtables": subtable_info,
-            "formats_ok": formats <= {4, 12} and 4 in formats,
-            "overrides": overrides,
-            "untouched_codepoints_changed": diff,
-            "checks_ok": bool(
-                formats <= {4, 12}
-                and 4 in formats
-                and diff == 0
-                and all(item["ok"] for item in overrides)
-            ),
-        }
+            entry = {
+                "index": index,
+                "family": name,
+                "postscript": font["name"].getDebugName(6),
+                "glyphs": font["maxp"].numGlyphs,
+                "cmap_entries": len(best),
+                "subtables": subtable_info,
+                "formats_ok": formats <= {4, 12} and 4 in formats and (12 in formats if has_nonbmp else True),
+                "overrides": overrides,
+                "untouched_codepoints_changed": diff,
+                "is_ext_face": False,
+                "checks_ok": bool(
+                    formats <= {4, 12}
+                    and 4 in formats
+                    and diff == 0
+                    and all(item["ok"] for item in overrides)
+                ),
+            }
         report["faces"].append(entry)
         logger.info(
             "面 %d %s：%d 字形 / %d 码位 / 子表 %s / 校验 %s",
@@ -518,6 +608,7 @@ def verify(output: Path, tw_path: Path, faces: dict[str, dict[int, str]], logger
             "通过" if entry["checks_ok"] else "失败",
         )
     collection.close()
+    base_font.close()
     return report
 
 
@@ -542,6 +633,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--tw-kai", type=Path, default=DEFAULT_TW_KAI, help="TW-Kai.ttf")
     parser.add_argument("--ukai", type=Path, default=DEFAULT_UKAI, help="ukai.ttc")
+    parser.add_argument("--ext-b", type=Path, default=DEFAULT_EXT_B, help="TW-Kai-Ext-B.ttf")
+    parser.add_argument("--ext-g", type=Path, default=DEFAULT_EXT_G, help="TW-Kai-Ext-G.ttf")
+    parser.add_argument(
+        "--no-ext", action="store_true", help="跳过 Ext 独立面（只构建 3 个混合面）"
+    )
     parser.add_argument(
         "--conf-dir", type=Path, default=DEFAULT_CONF_DIR, help="cmap_*.conf 所在目录"
     )
@@ -565,6 +661,11 @@ def main(argv: list[str] | None = None) -> int:
     for label, path in (("TW-Kai", args.tw_kai), ("ukai.ttc", args.ukai)):
         if not path.is_file():
             raise FileNotFoundError(f"{label} 不存在：{path}")
+
+    if not args.no_ext:
+        for label, path in (("TW-Kai-Ext-B", args.ext_b), ("TW-Kai-Ext-G", args.ext_g)):
+            if not path.is_file():
+                raise FileNotFoundError(f"{label} 不存在：{path}")
 
     faces = [item.strip() for item in args.faces.split(",") if item.strip()]
     unknown = [face for face in faces if face not in FACES]
@@ -628,6 +729,13 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("池落盘：%s（%d 字形，%.1f MB）", pool_path, stats["pool_glyphs"], pool_path.stat().st_size / 1e6)
 
     fonts = [make_face(pool_path, face, overrides[face], logger) for face in faces]
+
+    if not args.no_ext:
+        ext_face = build_ext_face(args.ext_b.resolve(), args.ext_g.resolve(), logger)
+        fonts.append(ext_face)
+    else:
+        logger.info("--no-ext：跳过 Ext 独立面，仅构建 %d 个混合面", len(fonts))
+
     output = args.output_dir.resolve() / "FulinArplKai.ttc"
     save_ttc(fonts, output)
     logger.info("TTC 落盘：%s（%.1f MB）", output, output.stat().st_size / 1e6)
