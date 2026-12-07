@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Build FulinArplKai: 一个 glyf 池 + 多张 cmap，打成一个 TTC。
 
-三个混合面 SC-CN / TC-HK / TC-TW 的字形统一取自 TW-Kai，只有 conf 中列出的码位
-改从 AR PL UKai 取（及声旁系列 25 字 + 充 U+5145、关 U+5173、永 U+6C38、虎 U+864E、华 U+534E，清单见各 conf）。
-池 = TW-Kai 全量字形（顺序原样）+ 追加的 UKai 字形；三面共用这一份池，只差 cmap 与 name。
+三个混合面 SC-CN / TC-HK / TC-TW 的字形统一取自 TW-Kai：conf 中 `ukai` 角色列出的码位
+改从 AR PL UKai 取（及声旁系列 25 字 + 充 U+5145、关 U+5173、永 U+6C38、虎 U+864E、
+华 U+534E，清单见各 conf）；`base` 角色列出的码位保留 TW-Kai 原轮廓，仅做逐字缩放/平移调校。
+池 = TW-Kai 全量字形（顺序原样）+ 追加的 UKai 字形与基底调校副本；三面共用这一份池，只差 cmap 与 name。
 
 配置与代码解耦：每面一份 cmap_<face>_from_UKai.conf，加字只改 conf。
 
@@ -64,21 +65,31 @@ class Conf:
     face: str
     ukai_face: str
     codepoints: list[int] = field(default_factory=list)
-    # 逐字变换参数：码位 -> {"scale": 等比系数(乘全局 scale), "dy": 纵向平移(加全局 dy)}
+    # UKai donor 逐字变换参数：码位 -> {"scale": 等比系数(乘全局 scale), "dy": 纵向平移(加全局 dy)}
     params: dict[int, dict[str, float]] = field(default_factory=dict)
+    # TW-Kai 基底字逐字调校参数：码位 -> {"scale": 等比系数(直接乘到原轮廓), "dy": 纵向平移(直接加到原轮廓)}
+    base_tunes: dict[int, dict[str, float]] = field(default_factory=dict)
     source: Path | None = None
+
+
+ROLE_TOKENS = {"ukai", "base"}
 
 
 def parse_conf(text: str, face: str) -> Conf:
     """解析 conf 文本。`#` 起注释；`key = value` 只认 ukai_face；其余每行是字符或 U+XXXX。
 
-    码位行可带逐字变换参数（写在注释之前）：`U+5145 scale=0.96 dy=-6  # 充`。
-    `scale` 为等比系数，乘到全局 UKAI_TRANSFORM_SCALE 上；`dy` 为纵向平移量，
-    加到全局 UKAI_TRANSFORM_SHIFT 的 y 上；缺省分别为 1.0 / 0。
+    行首角色前缀（可选，缺省 ukai）：
+      `ukai  U+5145 scale=0.96 dy=-6  # 充`  —— 改取 UKai 轮廓；
+      `base  U+56FD scale=1.0  dy=-17 # 国`  —— 保留 TW-Kai 原轮廓，仅做逐字缩放/平移调校。
+
+    逐字参数（写在注释之前，两类角色格式一致）：
+      `scale=` 等比系数；ukai 乘到全局 UKAI_TRANSFORM_SCALE 上，base 直接乘到原轮廓，缺省 1.0；
+      `dy=`   纵向平移量；ukai 加到全局 UKAI_TRANSFORM_SHIFT 的 y 上，base 直接加到原轮廓 y 上，缺省 0。
     """
     ukai_face = DEFAULT_UKAI_FACE.get(face, "CN")
     codepoints: list[int] = []
     params: dict[int, dict[str, float]] = {}
+    base_tunes: dict[int, dict[str, float]] = {}
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.split("#", 1)[0].strip()
         if not line:
@@ -96,8 +107,14 @@ def parse_conf(text: str, face: str) -> Conf:
             else:
                 raise ValueError(f"{face} 第 {lineno} 行：未知键 {key!r}")
             continue
+        tokens = line.split()
+        role = "ukai"
+        if tokens and tokens[0].lower() in ROLE_TOKENS:
+            role = tokens[0].lower()
+            tokens = tokens[1:]
         pending: int | None = None
-        for token in line.split():
+        role_params = base_tunes if role == "base" else params
+        for token in tokens:
             kv = KEY_VALUE.match(token)
             if kv and kv.group(1).lower() in ("scale", "dy"):
                 if pending is None:
@@ -109,22 +126,25 @@ def parse_conf(text: str, face: str) -> Conf:
                     raise ValueError(f"{face} 第 {lineno} 行：{token} 数值非法") from exc
                 if pkey == "scale" and not pval > 0:
                     raise ValueError(f"{face} 第 {lineno} 行：scale 必须为正数，收到 {pval}")
-                params.setdefault(pending, {})[pkey] = pval
+                role_params.setdefault(pending, {})[pkey] = pval
                 continue
             matched = U_PLUS.match(token)
             if matched:
                 cp = int(matched.group(1), 16)
-                codepoints.append(cp)
+                if role == "ukai":
+                    codepoints.append(cp)
                 pending = cp
                 continue
             for ch in token:
                 cp = ord(ch)
-                codepoints.append(cp)
+                if role == "ukai":
+                    codepoints.append(cp)
                 pending = cp
     # 去重并保持书写顺序，便于产物可复现
     seen: set[int] = set()
-    unique = [cp for cp in codepoints if not (cp in seen or seen.add(cp))]
-    return Conf(face=face, ukai_face=ukai_face, codepoints=unique, params=params)
+    unique = [cp for cp in codepoints if cp not in seen and not seen.add(cp)]
+    return Conf(face=face, ukai_face=ukai_face, codepoints=unique,
+                params=params, base_tunes=base_tunes)
 
 
 def load_conf(conf_dir: Path, face: str) -> Conf:
@@ -211,11 +231,12 @@ def rename_glyphs(font, suffix: str, logger) -> dict[str, str]:
 
 def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
                  scale: tuple[float, float] = (1.0, 1.0),
-                 shift: tuple[float, float] = (0.0, 0.0)) -> str:
+                 shift: tuple[float, float] = (0.0, 0.0),
+                 suffix: str = "ukai") -> str:
     """把 src 中的字形（含组件闭包）复制进 pool，返回池内的新字形名。
 
     变换：先递归导入 sub glyph（它们各自也会被变换），再把复合字形展平成 simple，
-    用 FreeType transform(scale, shift) 变换所有轮廓点。
+    用仿射变换变换所有轮廓点。suffix 决定递归组件副本的命名后缀。
     """
     if name in seen:
         return seen[name]
@@ -226,8 +247,8 @@ def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
     if glyph.isComposite():
         for component in glyph.components:
             component.glyphName = import_glyph(
-                src, component.glyphName, pool, f"{component.glyphName}.ukai", seen,
-                scale, shift,
+                src, component.glyphName, pool, f"{component.glyphName}.{suffix}", seen,
+                scale, shift, suffix,
             )
         # 展平 composite，让 component 的轮廓变成 simple 的点
         glyph.expand(src["glyf"])
@@ -284,10 +305,15 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
     logger.info("池基底 TW-Kai（已加 .twkai 后缀）：%d 字形", base_count)
 
     collection = TTCollection(str(ukai_path), lazy=False)
+    # 基底调校直接以池内已改名的 TW-Kai 字形为源，避免二次全量打开 TW 字体占用双倍内存
+    base_src = pool
+    base_cmap_src = pool.getBestCmap()
     overrides: dict[str, dict[int, str]] = {}
     stats = {"base_glyphs": base_count, "imported": [], "missing": [], "deduplicated": 0}
     by_signature: dict[str, str] = {}
     by_signature_params: dict[str, dict[str, float]] = {}
+    base_by_signature: dict[str, str] = {}
+    base_by_signature_params: dict[str, dict[str, float]] = {}
     reserved: set[str] = set(base_order)
 
     for conf in confs:
@@ -346,6 +372,54 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
                     "to": new_name,
                 }
             )
+
+        # TW-Kai 基底字调校：保留原轮廓，按 base_tunes 复制一份缩放/平移副本入池
+        base_seen: dict[str, str] = {}
+        for codepoint, gp in conf.base_tunes.items():
+            base_src_name = base_cmap_src.get(codepoint)
+            if base_src_name is None:
+                logger.warning(
+                    "%s：基底调校 U+%04X 在 TW-Kai 中不存在，跳过",
+                    conf.face, codepoint,
+                )
+                stats["missing"].append({"face": conf.face, "codepoint": f"U+{codepoint:04X}"})
+                continue
+            glyph_k = float(gp.get("scale", 1.0))
+            glyph_dy = float(gp.get("dy", 0.0))
+            eff_scale = (glyph_k, glyph_k)
+            eff_shift = (0.0, glyph_dy)
+            signature = glyph_signature(base_src, base_src_name)
+            if signature is not None and signature in base_by_signature:
+                new_name = base_by_signature[signature]
+                prev = base_by_signature_params.get(signature)
+                if prev != {"scale": glyph_k, "dy": glyph_dy}:
+                    logger.warning(
+                        "%s：基底调校 U+%04X 与已入池字形轮廓相同但参数不同，沿用首份 %s",
+                        conf.face, codepoint, prev,
+                    )
+                stats["deduplicated"] += 1
+            else:
+                base = f"{base_src_name}.twkai-tune"
+                new_name, suffix = base, 2
+                while new_name in reserved:
+                    new_name, suffix = f"{base}.{suffix}", suffix + 1
+                reserved.add(new_name)
+                import_glyph(base_src, base_src_name, pool, new_name, base_seen,
+                             scale=eff_scale, shift=eff_shift, suffix="twkai-tune")
+                if signature is not None:
+                    base_by_signature[signature] = new_name
+                    base_by_signature_params[signature] = {"scale": glyph_k, "dy": glyph_dy}
+            table[codepoint] = new_name
+            stats["imported"].append(
+                {
+                    "face": conf.face,
+                    "codepoint": f"U+{codepoint:04X}",
+                    "donor_face": "TW-Kai(base-tune)",
+                    "from": base_src_name,
+                    "to": new_name,
+                }
+            )
+
         overrides[conf.face] = table
         logger.info(
             "%s：从 %s 取 %d 个字形（配置 %d 个码位）",
@@ -734,8 +808,8 @@ def main(argv: list[str] | None = None) -> int:
                 bx_ascent, bx_descent, bx_ascent - bx_descent)
     baseline.close()
 
-    # 检查 pool 里所有 donor 字形是否溢出
-    donor_names = [g for g in pool.getGlyphOrder() if g.endswith("ukai")]
+    # 检查 pool 里所有 donor / 基底调校字形是否溢出
+    donor_names = [g for g in pool.getGlyphOrder() if g.endswith("ukai") or "twkai-tune" in g]
     overflowed: list[tuple[str, int, int, int, int]] = []  # (name, yMin, yMax, excess_top, excess_bot)
     all_yMin, all_yMax = [], []
     for name in donor_names:
