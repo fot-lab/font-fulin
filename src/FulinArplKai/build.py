@@ -2,7 +2,7 @@
 """Build FulinArplKai: 一个 glyf 池 + 多张 cmap，打成一个 TTC。
 
 三个混合面 SC-CN / TC-HK / TC-TW 的字形统一取自 TW-Kai，只有 conf 中列出的码位
-改从 AR PL UKai 取（及声旁系列 25 字 + 充 U+5145、关 U+5173，清单见各 conf）。
+改从 AR PL UKai 取（及声旁系列 25 字 + 充 U+5145、关 U+5173、永 U+6C38、虎 U+864E、华 U+534E，清单见各 conf）。
 池 = TW-Kai 全量字形（顺序原样）+ 追加的 UKai 字形；三面共用这一份池，只差 cmap 与 name。
 
 配置与代码解耦：每面一份 cmap_<face>_from_UKai.conf，加字只改 conf。
@@ -64,13 +64,21 @@ class Conf:
     face: str
     ukai_face: str
     codepoints: list[int] = field(default_factory=list)
+    # 逐字变换参数：码位 -> {"scale": 等比系数(乘全局 scale), "dy": 纵向平移(加全局 dy)}
+    params: dict[int, dict[str, float]] = field(default_factory=dict)
     source: Path | None = None
 
 
 def parse_conf(text: str, face: str) -> Conf:
-    """解析 conf 文本。`#` 起注释；`key = value` 只认 ukai_face；其余每行是字符或 U+XXXX。"""
+    """解析 conf 文本。`#` 起注释；`key = value` 只认 ukai_face；其余每行是字符或 U+XXXX。
+
+    码位行可带逐字变换参数（写在注释之前）：`U+5145 scale=0.96 dy=-6  # 充`。
+    `scale` 为等比系数，乘到全局 UKAI_TRANSFORM_SCALE 上；`dy` 为纵向平移量，
+    加到全局 UKAI_TRANSFORM_SHIFT 的 y 上；缺省分别为 1.0 / 0。
+    """
     ukai_face = DEFAULT_UKAI_FACE.get(face, "CN")
     codepoints: list[int] = []
+    params: dict[int, dict[str, float]] = {}
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.split("#", 1)[0].strip()
         if not line:
@@ -88,17 +96,35 @@ def parse_conf(text: str, face: str) -> Conf:
             else:
                 raise ValueError(f"{face} 第 {lineno} 行：未知键 {key!r}")
             continue
+        pending: int | None = None
         for token in line.split():
+            kv = KEY_VALUE.match(token)
+            if kv and kv.group(1).lower() in ("scale", "dy"):
+                if pending is None:
+                    raise ValueError(f"{face} 第 {lineno} 行：参数 {token} 未跟在码位之后")
+                pkey = kv.group(1).lower()
+                try:
+                    pval = float(kv.group(2))
+                except ValueError as exc:
+                    raise ValueError(f"{face} 第 {lineno} 行：{token} 数值非法") from exc
+                if pkey == "scale" and not pval > 0:
+                    raise ValueError(f"{face} 第 {lineno} 行：scale 必须为正数，收到 {pval}")
+                params.setdefault(pending, {})[pkey] = pval
+                continue
             matched = U_PLUS.match(token)
             if matched:
-                codepoints.append(int(matched.group(1), 16))
+                cp = int(matched.group(1), 16)
+                codepoints.append(cp)
+                pending = cp
                 continue
             for ch in token:
-                codepoints.append(ord(ch))
+                cp = ord(ch)
+                codepoints.append(cp)
+                pending = cp
     # 去重并保持书写顺序，便于产物可复现
     seen: set[int] = set()
     unique = [cp for cp in codepoints if not (cp in seen or seen.add(cp))]
-    return Conf(face=face, ukai_face=ukai_face, codepoints=unique)
+    return Conf(face=face, ukai_face=ukai_face, codepoints=unique, params=params)
 
 
 def load_conf(conf_dir: Path, face: str) -> Conf:
@@ -215,7 +241,9 @@ def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
             if coords is None:
                 continue
             for i in range(len(coords)):
-                coords[i] = (coords[i][0] * sx + dx, coords[i][1] * sy + dy)
+                # glyf 坐标与 hhea/hmtx 度量都是整型；先四舍五入，避免落盘时
+                # hhea.recalc 把浮点 extent 打包进 int16 报错。
+                coords[i] = (round(coords[i][0] * sx + dx), round(coords[i][1] * sy + dy))
         # 更新 bbox 缓存（xMin/xMax/yMin/yMax）
         if hasattr(glyph, "xMin") and len(glyph.coordinates) > 0:
             xs = [c[0] for c in glyph.coordinates]
@@ -231,7 +259,7 @@ def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
         adv, lsb = src["hmtx"].metrics[name]
         sx, _ = scale
         dx, _ = shift
-        lsb = lsb * sx + dx
+        lsb = round(lsb * sx + dx)
         pool["hmtx"].metrics[new_name] = (adv, lsb)
 
     # vmtx 同理
@@ -259,6 +287,7 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
     overrides: dict[str, dict[int, str]] = {}
     stats = {"base_glyphs": base_count, "imported": [], "missing": [], "deduplicated": 0}
     by_signature: dict[str, str] = {}
+    by_signature_params: dict[str, dict[str, float]] = {}
     reserved: set[str] = set(base_order)
 
     for conf in confs:
@@ -281,9 +310,20 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
                 continue
 
             # UKai 四面共用一份 glyf，同一字形会重复出现；按轮廓指纹复用池内副本
+            gp = conf.params.get(codepoint) or {}
+            glyph_k = float(gp.get("scale", 1.0))
+            glyph_dy = float(gp.get("dy", 0.0))
+            eff_scale = (UKAI_TRANSFORM_SCALE[0] * glyph_k, UKAI_TRANSFORM_SCALE[1] * glyph_k)
+            eff_shift = (UKAI_TRANSFORM_SHIFT[0], UKAI_TRANSFORM_SHIFT[1] + glyph_dy)
             signature = glyph_signature(donor, src_name)
             if signature is not None and signature in by_signature:
                 new_name = by_signature[signature]
+                prev = by_signature_params.get(signature)
+                if prev != {"scale": glyph_k, "dy": glyph_dy}:
+                    logger.warning(
+                        "%s：U+%04X 与已入池字形轮廓相同但逐字参数不同，沿用首份参数 %s",
+                        conf.face, codepoint, prev,
+                    )
                 stats["deduplicated"] += 1
             else:
                 base = f"{src_name}.ukai"
@@ -292,9 +332,10 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
                     new_name, suffix = f"{base}.{suffix}", suffix + 1
                 reserved.add(new_name)
                 import_glyph(donor, src_name, pool, new_name, seen,
-                             scale=UKAI_TRANSFORM_SCALE, shift=UKAI_TRANSFORM_SHIFT)
+                             scale=eff_scale, shift=eff_shift)
                 if signature is not None:
                     by_signature[signature] = new_name
+                    by_signature_params[signature] = {"scale": glyph_k, "dy": glyph_dy}
             table[codepoint] = new_name
             stats["imported"].append(
                 {
