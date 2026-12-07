@@ -1,7 +1,7 @@
 # FulinArplKai
 
 FulinArplKai 是一款中文楷体混合字体，以 CNS 11643 全字库标准楷体（TW-Kai）
-为基底，对「及声旁系列（及、级、級、极、極、汲、吸、圾、岌、笈 等 27 字）
+为基底，对「及声旁系列（及、级、級、极、汲、吸、圾、岌、笈 等 25 字）
 及充、关」改取 AR PL UKai 对应地区面的轮廓（已做等比例缩放 + 平移变换，
 外框统一对齐 TW-Kai hhea）。完整码位见三份 `cmap_<face>_from_UKai.conf`。
 
@@ -10,7 +10,7 @@ FulinArplKai 是一款中文楷体混合字体，以 CNS 11643 全字库标准�
 | 内容 | 来源 | 版权 | 许可 |
 | --- | --- | --- | --- |
 | 基底（全部字形） | TW-Kai（CNS 11643 全字库） | 中华民国（台湾）行政院 | Open Government Data License v1.0 |
-| 覆盖字（及声旁 27 字 + 充 / 关） | AR PL UKai CN / HK / TW | Copyright 1999 Arphic Technology Co., Ltd. | ARPHIC PUBLIC LICENSE 1999 |
+| 覆盖字（及声旁 25 字 + 充 / 关） | AR PL UKai CN / HK / TW | Copyright 1999 Arphic Technology Co., Ltd. | ARPHIC PUBLIC LICENSE 1999 |
 
 TW-Kai 原始来源：全字庫開放下載伺服器
 <https://data.cns11643.gov.tw/opendata>

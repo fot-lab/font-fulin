@@ -2,7 +2,7 @@
 """Build FulinArplKai: 一个 glyf 池 + 多张 cmap，打成一个 TTC。
 
 三个混合面 SC-CN / TC-HK / TC-TW 的字形统一取自 TW-Kai，只有 conf 中列出的码位
-改从 AR PL UKai 取（及声旁系列 27 字 + 充 U+5145、关 U+5173，清单见各 conf）。
+改从 AR PL UKai 取（及声旁系列 25 字 + 充 U+5145、关 U+5173，清单见各 conf）。
 池 = TW-Kai 全量字形（顺序原样）+ 追加的 UKai 字形；三面共用这一份池，只差 cmap 与 name。
 
 配置与代码解耦：每面一份 cmap_<face>_from_UKai.conf，加字只改 conf。
@@ -41,12 +41,13 @@ UKAI_FACE_INDEX = {"CN": 0, "HK": 1, "TW": 2, "TWMBE": 3}
 # 面名缺省对应的 UKai 面，conf 里 ukai_face 可覆盖
 DEFAULT_UKAI_FACE = {"SC-CN": "CN", "TC-HK": "HK", "TC-TW": "TW"}
 
-# UKai → TW-Kai 的轮廓变换参数（baseline 不动 + 等比例缩放平移，让轮廓中心对齐、尺寸匹配）
-# scale = TW-Kai_height_mean / UKai_height_mean = TW-Kai_width_mean / UKai_width_mean ≈ 0.914
-# shift 用 center 对齐：cx_shift = cx_TW - cx_UK * scale，cy_shift = cy_TW - cy_UK * scale
-# （只按 height mean 算 scale 时 ratio≈0.983，width 多偏 1.7%，几乎可忽略，等比例更自然）
-UKAI_TRANSFORM_SCALE = (0.914434, 0.914434)   # (sx, sy)
-UKAI_TRANSFORM_SHIFT  = (+51.51, -65.78)      # (dx, dy) — 先 scale 后 shift，让 center_x/center_y 都对齐
+# UKai → TW-Kai 的轮廓变换参数（等比例缩放 + center 对齐平移）
+# 标定：19 个代表常用字直接读矢量 bbox 极值（不渲染），高度比 mean=0.9748、
+# 宽度比 mean=0.9793；CJK 以字面高度为主要对齐轴，scale 取高度比。
+# shift 用 center 对齐：dx = cx_TW - cx_UK*scale，dy = cy_TW - cy_UK*scale。
+# （旧版按全局 mean bbox 推得 0.914434，被 UKai 上/下伸离群字形拉偏，导致 donor 偏小约 8.6%）
+UKAI_TRANSFORM_SCALE = (0.9748, 0.9748)   # (sx, sy)
+UKAI_TRANSFORM_SHIFT  = (+9.64, -92.93)   # (dx, dy) — 先 scale 后 shift，让 center_x/center_y 都对齐
 
 FAMILY_PREFIX = "FulinArplKai"
 TYPOGRAPHIC_FAMILY = "FulinArplKai"

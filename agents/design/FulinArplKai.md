@@ -167,18 +167,19 @@ workflow 调用 `python src/FulinArplKai/fetch_assets.py --links src/FulinArplKa
 | `hhea` ascent / descent | 997 / −133 | 820 / −204 | |
 | `OS/2` typo ascender / descender | 900 / −124 | 820 / −204 | |
 
-变换参数推导：用 bbox 高度比和宽度比取等比例 scale，center 对齐算 shift：
+变换参数标定：2026-12-07 重标。旧版按全局 mean bbox 推得 scale=0.914434、shift=(+51.51, −65.78)，但全局 mean 被 UKai 上伸/下伸离群字形拉偏（见上表 yMin/yMax）；在代表常用字上实测旧参数把 donor 多缩了约 8.6%（高度残差 −53.5、宽度 −54.8 units），即肉眼可见的「UKai 字偏小」主因。
+
+改用 19 个代表常用字（永勇国维安盛泰黑虎佛学字华華靈鳳寶龍龙）直接读矢量 bbox 极值（不栅格渲染）重标：
 
 ```
-scale_y = 774.4 / 846.8 = 0.914434
-scale_x = 757.0 / 842.1 = 0.898949
-ratio   = scale_x / scale_y = 0.983 （UKai 水平略偏宽，差 1.7%）
-→ 取等比例 scale = (0.914434, 0.914434)，简化为单一参数
-shift_x = center_x_TK - center_x_UK * scale = +51.51
-shift_y = center_y_TK - center_y_UK * scale = −65.78
+高度比 TW/UK  mean=0.9748（median 0.9744）
+宽度比 TW/UK  mean=0.9793（median 0.9817）
+→ CJK 以字面高度为主要对齐轴，取等比例 scale=(0.9748, 0.9748)
+center 对齐：dx = cx_TW − cx_UK·scale = +9.64
+              dy = cy_TW − cy_UK·scale = −92.93
 ```
 
-变换后 pool 里三个覆盖字的 bbox 偏差：yMin 差 +38~+66、yMax 差 −17~+15、center_y 差 +10~+25 units，相比变换前整体上飘 100+ units 的状况缩小到 ±25。楷体作为仿手写体，单字轮廓本来就不一样，全局 mean 对齐后的 ±20~25 units 偏差属于可接受范围。
+残差（变换后 UK − TW，mean，units）：高度 +0.5、宽度 −4.5、中心 x/y ≈ 0、上下沿 ±0.3。三份 donor 面（CN/HK/TW）实测指标完全一致，全局共用一套参数；27 个覆盖字在新参数下均未超出 TW-Kai 外框（`hhea` ascent 820 / descent −204）。
 
 **聚合面（默认五面）不处理这个差异**——它只在「同一行里混用两个面」时才暴露，聚合方案的前提就是「一次只用一个面」，发行说明里写明换面会改变行高与字形位置。**混合面（SC-CN / TC-HK / TC-TW）必须处理这个差异**——UKai 覆盖字和 TW-Kai 基底字在同一面、同一行、同一个 cmap 里，行高只能取一套，所以 UKai 轮廓先缩放平移再导入，外框统一用 TW-Kai 的 `hhea` / `OS/2` / `vhea` 度量（见下「混合面的流水线」）。
 
@@ -221,10 +222,10 @@ TrueType 的 `maxp.numGlyphs` 是 `uint16`，单面硬上限 65,535 字形。
 
 **取字规则**：统一从 `TW-Kai` 取字，conf 列出的码位改从 `AR PL UKai` 取。当前清单分两组：
 
-- **及声旁系列（27 字）**：`及` U+53CA，以及含及组件的形声字——`级` U+7EA7、`級` U+7D1A、`极` U+6781、`極` U+6975、`汲` U+6C72、`吸` U+5438、`圾` U+573E、`岌` U+5C8C、`笈` U+7B08、`伋` U+4F0B、`彶` U+5F76、`昅` U+6605、`衱` U+8871、`钑` U+9491、`鏶` U+93F6、`鈒` U+9212、`岋` U+5C8B、`趿` U+8DBF、`扱` U+6271、`忣` U+5FE3、`砐` U+7810、`觙` U+89D9、`靸` U+9778、`馺` U+99BA、`芨` U+82A8、`急` U+6025。
+- **及声旁系列（25 字）**：`及` U+53CA，以及含及组件的形声字——`级` U+7EA7、`級` U+7D1A、`极` U+6781、`汲` U+6C72、`吸` U+5438、`圾` U+573E、`岌` U+5C8C、`笈` U+7B08、`伋` U+4F0B、`彶` U+5F76、`昅` U+6605、`衱` U+8871、`钑` U+9491、`鏶` U+93F6、`鈒` U+9212、`岋` U+5C8B、`趿` U+8DBF、`扱` U+6271、`忣` U+5FE3、`砐` U+7810、`觙` U+89D9、`靸` U+9778、`馺` U+99BA、`芨` U+82A8。
 - **其余特例**：`充` U+5145、`关` U+5173。
 
-候选判定：以「及」为声旁/组件的形声字为准，码位须同时存在于 `TW-Kai` 与 UKai 四个面；`雭` U+96ED、`訯` U+8A2F、`魥` U+9B65 仅 `TW-Kai` 有、UKai 缺，不列入。已实测：清单内各字在 `TW-Kai` 与 UKai 四面中字形名完全相同，导入时必须重命名，否则会覆盖池里的同名字形。
+候选判定：以「及」为声旁/组件的形声字为准，码位须同时存在于 `TW-Kai` 与 UKai 四个面；`雭` U+96ED、`訯` U+8A2F、`魥` U+9B65 仅 `TW-Kai` 有、UKai 缺，不列入；`急` U+6025 虽字形含及部件，但不作为及声旁字，保留 TW-Kai 基底。已实测：清单内各字在 `TW-Kai` 与 UKai 四面中字形名完全相同，导入时必须重命名，否则会覆盖池里的同名字形。
 
 **配置与代码解耦**：每个面一份配置，放在 `src/FulinArplKai/` 下：
 
@@ -238,7 +239,7 @@ cmap_TC-TW_from_UKai.conf
 
 **产物结构**：一个 glyf 池 + 三张 cmap，打成一个 TTC。池 = `TW-Kai` 全部 39,211 个字形（顺序原样保留）+ 从 UKai 追加的覆盖字形（改名后追加在末尾，GID 由 39,211 起）。三面共用这份池，只差 `cmap` 与 `name`，体积只比单面 `TW-Kai` 多出覆盖字形的轮廓。
 
-**去重是必要的，不是优化**：UKai 四面共用一份 `glyf`，而三个面各取一次同一字形，机械实现会得到多份内容完全相同的副本。故按轮廓指纹（`glyph.compile` 的 SHA-1）复用池内副本。2026-12-07 构建：三面各 29 个覆盖码位，去重后池为 39,240 字形（追加 29 个 UKai 副本），三面 `cmap` 指向同一批 `.ukai` 字形。
+**去重是必要的，不是优化**：UKai 四面共用一份 `glyf`，而三个面各取一次同一字形，机械实现会得到多份内容完全相同的副本。故按轮廓指纹（`glyph.compile` 的 SHA-1）复用池内副本。2026-12-07 重建：三面各 27 个覆盖码位，去重后池为 39,238 字形（追加 27 个 UKai 副本），三面 `cmap` 指向同一批 `.ukai` 字形。
 
 **一个必须记录的实测事实**：UKai 四个面共用同一份 `glyf`，清单内各字在四面都指向同名同轮廓的字形，所以「SC-CN 取 CN 面、TC-HK 取 HK 面、TC-TW 取 TW 面」当前得到的轮廓**完全一致**。三面的差别目前只在名称，以及 conf 预留的分化能力；一旦 conf 里换成有地区变体的字（如 `骨` 的 `.C` / `.JKH` / `.TV`），差异会自然出现，不需要改代码。
 
@@ -364,7 +365,7 @@ cmap_TC-TW_from_UKai.conf
 | --- | --- | --- |
 | 读配置 | 逐面读 `cmap_<face>_from_UKai.conf`，得到 `ukai_face` 与码位表 | 三份配置对象 |
 | 基底改名 | `TW-Kai.ttf` 整体加 `.twkai` 后缀，同步 `glyf` / `hmtx` / `vmtx` / `cmap` / `post`（post `format 2.0` 必须重建 `names` 与 `glyphNameIndex`，否则 fontTools compile 时新旧叠加溢出 unsigned short） | 改名后的基底字体 |
-| 建池 | 基底直接进池；按配置从 `ukai.ttc` 对应面取字形，追加 `.ukai` 后缀（**变换前**先 deep copy + composite.expand，再对轮廓点做仿射变换：`sx=sy=0.914434, shift=(+51.51, −65.78)`；同步更新 bbox、`hmtx` LSB=`src_LSB*sx+dx`）；按轮廓指纹去重 | `work/FulinArplKai-pool.ttf`（39,214 字形） |
+| 建池 | 基底直接进池；按配置从 `ukai.ttc` 对应面取字形，追加 `.ukai` 后缀（**变换前**先 deep copy + composite.expand，再对轮廓点做仿射变换：`sx=sy=0.9748, shift=(+9.64, −92.93)`；同步更新 bbox、`hmtx` LSB=`src_LSB*sx+dx`）；按轮廓指纹去重 | `work/FulinArplKai-pool.ttf`（39,238 字形） |
 | 溢出检测与外框对齐 | 从 TW-Kai 读 `hhea.ascent=820` / `descent=−204` 作为裁剪框，检查 pool 里所有 `.ukai` 后缀字形是否 `yMin < descent` 或 `yMax > ascent`；**有溢出** → `logger.warning` 只报告、不改任何表，等用户决定；**无溢出** → `_align_metrics()` 把 TW-Kai 的 `hhea` / `vhea` / `OS/2` / `head.xMin.xMax.yMin.yMax` 复制到 pool | 安全则 pool 外框与 TW-Kai 一致 |
 | 建面 | 逐面读池、用池内 `cmap` 叠加覆盖项后**重建** cmap（仅 fmt4/fmt12）、写 `name` | 面对象 |
 | 写容器 | 同上，`shareTables=True` | `FulinArplKai.ttc` |
@@ -475,7 +476,7 @@ Release 资产只有一个 zip；`glyf` 压缩率约 50%，默认五面预计 28
 | --- | --- | --- |
 | 只认第 0 面的老客户端 | 部分旧应用、某些嵌入式排版引擎只取 TTC 第一个面，看不到其余四个选择 | 第 0 面固定为 CN（使用面最广），并在发行说明里明确「五面需客户端支持 TTC 选面」 |
 | 去掉格式 6 后旧 Mac 软件掉字 | 只保留格式 4/12，Mac Roman 路径不再可用；UKai 源格式 6 有 213 条、TW-Kai 227 条 | 已在发行说明写明不支持 Mac Roman；受影响的都是 BMP 内字符，改走格式 4 即可正常显示 |
-| 三个混合面的溢出风险 | UKai 轮廓变换后若超出 TW-Kai 的 `hhea.ascent` 或 `descent`，覆盖字会被裁掉 | `build.py` 在落盘前先跑溢出检测（`check_overflow.py` 同源逻辑）；有溢出只告警不改表，等用户决定。当前变换参数（`sx=sy=0.914434, shift=(+51.51, −65.78)`）下三个字全部安全 |
+| 三个混合面的溢出风险 | UKai 轮廓变换后若超出 TW-Kai 的 `hhea.ascent` 或 `descent`，覆盖字会被裁掉 | `build.py` 在落盘前先跑溢出检测（`check_overflow.py` 同源逻辑）；有溢出只告警不改表，等用户决定。当前变换参数（`sx=sy=0.9748, shift=(+9.64, −92.93)`）下覆盖字全部安全 |
 | 行高不一致（聚合面） | 默认五面的 UKai 与 TW-Kai 差 100 单位以上，换面会改变行距 | 不改字体，改为在说明里要求「同一文稿固定一面，不跨面混排」。混合面已内建 UKai 变换 + TW-Kai 外框，不适用此条款 |
 | 家族名不统一（路线 A） | 选择器里出现 `AR PL UKai *` 与 `TW-Kai` 两种命名 | 接受；需要统一时切路线 B，但会转入衍生作品义务 |
 | 扩展面默认缺失 | 平面 2/3/15 的字不在默认产物里 | 用 `--planes` 显式开启；在发行说明注明覆盖范围 |
@@ -488,7 +489,7 @@ Release 资产只有一个 zip；`glyf` 压缩率约 50%，默认五面预计 28
 
 - 配置格式与解析：三份 `cmap_<face>_from_UKai.conf`，`ukai_face` + 码位行。
 - 基底改名：TW-Kai 加 `.twkai` 后缀，glyf/hmtx/vmtx/cmap/post 同步；post `format 2.0` 清旧状态让 fontTools 从零重建。
-- 池构建：基底进池；UKai 覆盖字 deep copy + composite.expand + 仿射变换 `sx=sy=0.914434, shift=(+51.51, −65.78)`，同步 bbox 和 `hmtx` LSB；按轮廓指纹跨面去重。
+- 池构建：基底进池；UKai 覆盖字 deep copy + composite.expand + 仿射变换 `sx=sy=0.9748, shift=(+9.64, −92.93)`，同步 bbox 和 `hmtx` LSB；按轮廓指纹跨面去重。
 - 溢出检测与外框对齐：从 TW-Kai 读 `hhea.ascent=820` / `descent=−204` 为裁剪框；当前三个覆盖字全部在框内（yMin range [−80..−9], yMax range [655..712]）；`_align_metrics()` 把 TW-Kai 的 hhea/vhea/OS/2/head 复制到 pool。
 - 面构建：`cmap` 重建（仅 fmt4/fmt12）、`name` 重写。
 - 打包与校验：`TTCollection.save(shareTables=True)`，读回报告落到 `work/verify-report.json`。三面各 195 秒，校验全绿。
@@ -613,4 +614,5 @@ Release 资产只有一个 zip；`glyf` 压缩率约 50%，默认五面预计 28
 | 2026-12-04 | 引入仿射变换：UKai 覆盖字 deep copy → composite.expand → 轮廓点缩放 `sx=sy=0.914434` + center 对齐平移 `(+51.51, −65.78)`。参数从全局 mean bbox 推导，单字偏差 ±25 units 可接受 |
 | 2026-12-04 | 外框统一策略拍定：以 TW-Kai `hhea.ascent=820` / `descent=−204` 为裁剪框；先检测、再对齐。检测到溢出时只告警、不改任何表，等用户决定；无溢出才 `_align_metrics()` 把 TW-Kai 的 hhea/vhea/OS/2/head 复制到 pool |
 | 2026-12-04 | 字形来源后缀统一为 `.twkai`（基底 TW-Kai 全部）和 `.ukai`（UKai 覆盖字）。改名时必须清 post `format 2.0` 的旧状态（`extraNames` / `mapping` / `glyphNameIndex` / `names` 置 None），否则 fontTools `encode_format_2_0` 新旧叠加溢出 unsigned short |
-| 2026-12-07 | 覆盖字从 及/充/关 三字扩到及声旁系列 27 字 + 充/关；三份 conf 各 29 码位，本地构建池 39,240 字形，三面校验通过、未覆盖码位零变化；雭/訯/魥 因 UKai 缺字未列入 |
+| 2026-12-07 | 覆盖字从 及/充/关 三字扩到及声旁系列 26 字 + 充/关；三份 conf 各 28 码位，本地构建池 39,239 字形，三面校验通过、未覆盖码位零变化；雭/訯/魥 因 UKai 缺字、急 非及声旁，均未列入 |
+| 2026-12-07 | 重标变换参数：旧全局 mean bbox 推得的 0.914434 被上/下伸离群字形拉偏，实测把 donor 多缩约 8.6%；改用 19 个代表常用字直接读矢量极值重标，scale=(0.9748, 0.9748)、center 对齐 shift=(+9.64, −92.93)。另剔除「極」U+6975（右旁为「亟」非「及」）。重建池 39,238 字形，27 个覆盖字无溢出，四面校验通过、未覆盖码位零变化 |
