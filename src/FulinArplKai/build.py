@@ -2,8 +2,8 @@
 """Build FulinArplKai: 一个 glyf 池 + 多张 cmap，打成一个 TTC。
 
 三个混合面 SC-CN / TC-HK / TC-TW 的字形统一取自 TW-Kai，只有 conf 中列出的码位
-改从 AR PL UKai 取（默认 及 U+53CA、充 U+5145、关 U+5173）。池 = TW-Kai 全量
-字形（顺序原样）+ 追加的 UKai 字形；三面共用这一份池，只差 cmap 与 name。
+改从 AR PL UKai 取（及声旁系列 27 字 + 充 U+5145、关 U+5173，清单见各 conf）。
+池 = TW-Kai 全量字形（顺序原样）+ 追加的 UKai 字形；三面共用这一份池，只差 cmap 与 name。
 
 配置与代码解耦：每面一份 cmap_<face>_from_UKai.conf，加字只改 conf。
 
