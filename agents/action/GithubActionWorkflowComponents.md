@@ -90,15 +90,15 @@ git submodule update --init --depth 1 -- \
 子模块拉下来后，如果某个字体只需要其中一小部分，就在该子模块内再收一次稀疏范围。目前只有 Gowun-Batang 这么做：
 
 ```bash
-git -C external/Gowun-Batang sparse-checkout set --no-cone '/fonts/ttf/' '/OFL.txt'
-test -f external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
-test ! -e external/Gowun-Batang/sources
+git -C external/Gowun-Batang sparse-checkout set --no-cone '/sources/GowunBatang.zip' '/OFL.txt'
+test -f external/Gowun-Batang/sources/GowunBatang.zip
+test ! -e external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
 ```
 
-- 半方体只取成品 TTF 与授权，`sources/` 下的 `.glyphs`（约 128 MB）不进工作区。
-- 用 `--no-cone` 是为了能同时表达目录（`fonts/ttf/`）与根文件（`OFL.txt`）；cone 模式只接受目录。
-- 稀疏范围写在 `git submodule update` 之后，并断言 `sources` 确实不存在，避免某次改动让大文件悄悄回来。
-- 注意：这是工作区裁剪，不是浅克隆裁剪；`.git` 里仍会存该子模块的完整对象。需要连带宽一起省时再考虑 `--filter=blob:none`。
+- 半方体只取 zip 形式的源码与授权：`sources/GowunBatang.zip`（14 MB，内含 `GowunBatang.glyphs` 114 MB）在构建时解压后编译 Regular 实例；`fonts/ttf/` 下的公开成品不再进工作区（断言它不存在）。
+- 用 `--no-cone` 是为了能同时表达目录内的单个文件（`sources/GowunBatang.zip`）与根文件（`OFL.txt`）；cone 模式只接受目录。
+- 稀疏范围写在 `git submodule update` 之后，并断言成品 TTF 确实不存在，避免某次改动让成品悄悄回到链路里。
+- 注意：这是工作区裁剪，不是浅克隆裁剪；`.git` 里仍会存该子模块的完整对象（含 zip 与解压前的源）。需要连带宽一起省时再考虑 `--filter=blob:none`。
 
 ## 新增字体 workflow 的最小清单
 

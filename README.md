@@ -40,17 +40,17 @@ python src/FulinScriptKai/build.py \
   --version 0.1.0
 ```
 
-FulinSemiFang（Zhuque 仿宋 + Gowun Batang 韩文）默认用 `src/FontCompiler` 从 Glyphs 源分批编译基底，再合并捐赠者。上游 Zhuque 只有 Regular，因此只产出 `FulinSemiFang-Regular.ttf`：
+FulinSemiFang（Zhuque 仿宋 + Gowun Batang 的西文/数字/标点/符号与韩文）两侧都从 Glyphs 源编译：Zhuque 取 `.glyphspackage`，Gowun 取仓库内的 `sources/GowunBatang.zip`（构建时解压出 `.glyphs` 并只导出 Regular 实例），不取上游公开成品。上游 Zhuque 只有 Regular，因此只产出 `FulinSemiFang-Regular.ttf`：
 
 ```bash
 python src/FulinSemiFang/build.py \
   --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
-  --regular external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf \
+  --gowun-source external/Gowun-Batang/sources/GowunBatang.zip \
   --output-dir dist \
   --version 0.1.0
 ```
 
-`--base` 可直接指定已编译的 Zhuque TTF，跳过源码编译。中间产物集中在 `--work-dir`，源文件未变化时复用。
+`--base` 可直接指定已编译的 Zhuque TTF、`--regular` 可指定现成的 Gowun TTF，两者都跳过对应的源码编译（`--regular` 只留作离线比对）。中间产物集中在 `--work-root`，源文件未变化时复用。
 
 ## 许可证
 

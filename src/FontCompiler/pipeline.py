@@ -34,7 +34,7 @@ DEFAULT_COMPILE_OPTIONS = {
 }
 
 
-def _read_manifest(path: Path, source: Path) -> list[Path] | None:
+def _read_manifest(path: Path, source: Path, instance: str | None = None) -> list[Path] | None:
     if not path.is_file():
         return None
     try:
@@ -42,6 +42,8 @@ def _read_manifest(path: Path, source: Path) -> list[Path] | None:
     except (OSError, ValueError):
         return None
     if data.get("source") != str(source):
+        return None
+    if data.get("instance") != instance:
         return None
     try:
         mtime = float(data["source_mtime"])
@@ -55,20 +57,23 @@ def _read_manifest(path: Path, source: Path) -> list[Path] | None:
     return paths
 
 
-def _write_manifest(path: Path, ufo_paths: list[Path], source: Path) -> None:
+def _write_manifest(
+    path: Path, ufo_paths: list[Path], source: Path, instance: str | None = None
+) -> None:
     payload = {
         "source": str(source),
         "source_mtime": source.stat().st_mtime,
+        "instance": instance,
         "ufos": [str(p) for p in ufo_paths],
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _prepare_masters(
-    glyphs_path: Path, work_dir: Path, logger: logging.Logger
+    glyphs_path: Path, work_dir: Path, logger: logging.Logger, instance: str | None = None
 ) -> list[Path]:
     manifest = work_dir / "masters.json"
-    cached = _read_manifest(manifest, glyphs_path)
+    cached = _read_manifest(manifest, glyphs_path, instance)
     if cached is not None:
         logger.info("复用已生成的 UFO：%s", ", ".join(p.name for p in cached))
         return cached
@@ -79,13 +84,14 @@ def _prepare_masters(
         designspace_path=designspace_path,
         master_dir=work_dir / "masters",
         logger=logger,
+        instance=instance,
     )
     if child_peak_mb is not None:
         logger.info(
             "Glyphs→UFO 独立进程峰值内存约 %.0f MB（不进入编译进程峰值）",
             child_peak_mb,
         )
-    _write_manifest(manifest, ufo_paths, glyphs_path)
+    _write_manifest(manifest, ufo_paths, glyphs_path, instance)
     return ufo_paths
 
 
@@ -144,8 +150,13 @@ def compile_glyphs_to_ttf(
     batch_size: int = 500,
     compile_options: dict | None = None,
     logger: logging.Logger | None = None,
+    instance: str | None = None,
 ) -> Path:
-    """把 Glyphs 源编译为单 master TTF，返回输出路径。"""
+    """把 Glyphs 源编译为单 master TTF，返回输出路径。
+
+    ``instance`` 指定 Glyphs 实例名（如 ``"Regular"``）：多 master 源里取该实例
+    所在的那个 master 编译；实例不落在 master 上（需要插值）直接报错。
+    """
     log = logger or logging.getLogger(__name__)
     glyphs_path = Path(glyphs_path).resolve()
     output_path = Path(output_path).resolve()
@@ -157,11 +168,12 @@ def compile_glyphs_to_ttf(
     work_dir.mkdir(parents=True, exist_ok=True)
 
     stage_started = time.perf_counter()
-    ufo_paths = _prepare_masters(glyphs_path, work_dir, log)
+    ufo_paths = _prepare_masters(glyphs_path, work_dir, log, instance=instance)
     _log_stage_peak(log, "Glyphs→UFO 阶段", stage_started)
     if len(ufo_paths) != 1:
         raise ValueError(
             f"本工具当前只处理单 master，实际 {len(ufo_paths)} 个：{ufo_paths}"
+            "（多 master 源请用 instance= 指定实例）"
         )
     ufo_path = ufo_paths[0]
 

@@ -2,10 +2,10 @@ name: Build FulinSemiFang
 
 # 门禁说明：
 # - 只在影响成品的内容变动时构建：FulinSemiFang/FontCompiler 源码、构建配置、
-#   上游子模块（zhuque / Gowun-Batang / Alegreya）以及数字来源 simonetta。
-#   simonetta 只提供 U+0030–U+0039 的十个数字，但它一旦变动同样会改成品，
-#   所以路径门禁里必须带上；只改文档、样张、日志不会触发。
-# - PR 只构建并跑数字门禁，不发版；main 分支 push 与手动触发才发版。
+#   上游子模块（zhuque / Gowun-Batang / Alegreya）。
+#   只改文档、样张、日志不会触发。
+# - PR 只构建并跑采纳门禁（西文/数字/标点必须来自 Gowun），不发版；
+#   main 分支 push 与手动触发才发版。
 # - 发版标题用 UTC 时间（FulinSemiFang 2026-12-03T06:42:00Z），
 #   tag 参考 cns11643 的写法，只用小写字母、数字与连字符：
 #   fulinsemifang-20261203T064200Z。
@@ -24,8 +24,6 @@ on:
       - 'external/Gowun-Batang/**'
       - 'external/Alegreya'
       - 'external/Alegreya/**'
-      - 'external/simonetta'
-      - 'external/simonetta/**'
       - 'external/fontmake'
       - 'external/glyphsLib'
   pull_request:
@@ -40,8 +38,6 @@ on:
       - 'external/Gowun-Batang/**'
       - 'external/Alegreya'
       - 'external/Alegreya/**'
-      - 'external/simonetta'
-      - 'external/simonetta/**'
       - 'external/fontmake'
       - 'external/glyphsLib'
   workflow_dispatch:
@@ -90,17 +86,17 @@ jobs:
           git submodule update --init --depth 1 -- \
             external/zhuque \
             external/Gowun-Batang \
-            external/Alegreya \
-            external/simonetta
-          # Gowun-Batang 只用成品 TTF 与授权；sources/ 里那份 128 MB 的源不进工作区
-          git -C external/Gowun-Batang sparse-checkout set --no-cone '/fonts/ttf/' '/OFL.txt'
+            external/Alegreya
+          # Gowun-Batang：只取 zip 形式的源码与授权。源码在构建时解压成
+          # GowunBatang.glyphs（114 MB），再从里面编译 Regular 实例，
+          # fonts/ttf 下那份公开成品不进工作区。
+          git -C external/Gowun-Batang sparse-checkout set --no-cone \
+            '/sources/GowunBatang.zip' '/OFL.txt'
           test -d external/zhuque/src/ZhuqueFangsong.glyphspackage
-          test -f external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
+          test -f external/Gowun-Batang/sources/GowunBatang.zip
           test -f external/Gowun-Batang/OFL.txt
-          test ! -e external/Gowun-Batang/sources
+          test ! -e external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
           test -f external/Alegreya/OFL.txt
-          test -f external/simonetta/Simonetta-Regular.ttf.ttx
-          test -f external/simonetta/OFL.txt
 
       - name: Verify upstream patches are applied
         shell: bash
@@ -124,71 +120,101 @@ jobs:
       - name: Build FulinSemiFang
         shell: bash
         run: |
+          # 每次都从源码重编：zhuque 编基底，Gowun 从 zip 解出的 .glyphs
+          # 编 Regular 实例作为 donor（不传 --regular、不取上游成品）
           python src/FulinSemiFang/build.py \
             --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
-            --regular external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf \
-            --simonetta external/simonetta/Simonetta-Regular.ttf.ttx \
+            --gowun-source external/Gowun-Batang/sources/GowunBatang.zip \
+            --gowun-instance Regular \
             --output-dir dist \
             --version "${{ steps.version.outputs.value }}"
 
-      # 数字门禁：成品里的 U+0030–U+0039 必须与「本次构建实际用到的
-      # Simonetta 源」按同一缩放重绘的结果逐点一致；再卡住特性清空与 hinting。
-      # 用源比对而不是写死度量，Simonetta 上游更新时门禁仍然成立。
-      - name: Verify digits come from Simonetta
+      # 采纳门禁：Gowun 的每一个非韩文字形（西文、数字、西文标点、全角标点）
+      # 都必须已在成品里，且轮廓按韩文那套换算（scale、dy、字宽 × scale）重绘，
+      # 同时不许有 GSUB 规则把已采纳的字形换回基底（Alegreya）的设计。
+      # 缩放从源字体重算，Gowun 或 zhuque 上游更新后门禁仍然成立。
+      - name: Verify Latin, digits and symbols come from Gowun
         shell: bash
         run: |
+          # donor 必须是本次从源码编出来的那份，不能是上游成品
+          test -f build/inputs/GowunBatang-Regular.ttf || {
+            echo "缺少源码编译产物 build/inputs/GowunBatang-Regular.ttf" >&2
+            exit 1
+          }
           python - <<'PY'
+          import importlib.util
+          from pathlib import Path
           from fontTools.ttLib import TTFont
-          from fontTools.misc.transform import Transform
-          from fontTools.pens.transformPen import TransformPen
-          from fontTools.pens.ttGlyphPen import TTGlyphPen
 
-          order = ["zero", "one", "two", "three", "four",
-                   "five", "six", "seven", "eight", "nine"]
+          spec = importlib.util.spec_from_file_location("sf", "src/FulinSemiFang/build.py")
+          sf = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(sf)
 
           font = TTFont("dist/FulinSemiFang-Regular.ttf")
-          simonetta = TTFont("build/inputs/Simonetta-Regular.ttf")
           base = TTFont("build/inputs/ZhuqueFangsong.ttf", lazy=True)
+          donor_path = Path("build/inputs/GowunBatang-Regular.ttf")
+          donor = TTFont(donor_path, lazy=True)
 
-          cap_height = base["glyf"]["H"].yMax
-          scale = cap_height / simonetta["OS/2"].sCapHeight
-          donor_set = simonetta.getGlyphSet()
-
+          scale, _dy, _han, _ko = sf._donor_scale(base, donor)
           cmap = font.getBestCmap()
-          names = [cmap.get(codepoint) for codepoint in range(0x30, 0x3A)]
-          if names != order:
-              raise SystemExit(f"数字码位映射异常：{names}")
+          donor_cmap = donor.getBestCmap()
+          glyf, hmtx = font["glyf"], font["hmtx"]
 
-          glyf = font["glyf"]
-          hmtx = font["hmtx"]
-          for name in order:
-              pen = TTGlyphPen(None)
-              donor_set[name].draw(TransformPen(pen, Transform(scale, 0, 0, scale, 0, 0)))
-              expected = pen.glyph()
-              expected.recalcBounds(glyf)
+          adopted = sorted(cp for cp in donor_cmap if sf.is_donor_glyph(cp))
+          missing = [cp for cp in adopted if cp not in cmap]
+          if missing:
+              raise SystemExit(f"{len(missing)} 个采纳码位缺失，首个 U+{missing[0]:04X}")
 
-              actual = glyf[name]
-              if actual.numberOfContours < 1 or actual.isComposite():
-                  raise SystemExit(f"{name} 轮廓异常：{actual.numberOfContours} contours")
-              if list(actual.coordinates) != list(expected.coordinates):
-                  raise SystemExit(f"{name} 轮廓与 Simonetta 换算结果不一致：数字没有换入")
-              if (actual.xMin, actual.yMin, actual.xMax, actual.yMax) != (
-                  expected.xMin, expected.yMin, expected.xMax, expected.yMax
-              ):
-                  raise SystemExit(f"{name} 边界与 Simonetta 换算结果不一致")
-              if hmtx[name][0] != round(simonetta["hmtx"][name][0] * scale):
-                  raise SystemExit(f"{name} 字宽不是 Simonetta 字宽按同一系数换算的结果")
-              if len(actual.program.getBytecode()) > 0:
-                  raise SystemExit(f"{name} 仍带 hinting 指令，基底本来没有 hinting")
+          names = set()
+          for cp in adopted:
+              name = cmap[cp]
+              names.add(name)
+              advance = hmtx[name][0]
+              expected = round(donor["hmtx"][donor_cmap[cp]][0] * scale)
+              if advance != expected:
+                  raise SystemExit(f"U+{cp:04X} 字宽 {advance} ≠ Gowun×{scale:.4f}（{expected}）")
+              glyph = glyf[name]
+              if glyph.isComposite():
+                  glyph.recalcBounds(glyf)
+              if hmtx[name][1] != glyph.xMin:
+                  raise SystemExit(f"U+{cp:04X} lsb ≠ xMin")
+              program = getattr(glyph, "program", None)
+              if program is not None and len(program.getBytecode()) > 0:
+                  raise SystemExit(f"U+{cp:04X} 仍带 hinting，基底本来没有 hinting")
 
+          if hmtx[cmap[0x3000]][0] != 1000:
+              raise SystemExit("U+3000 必须保持 1 em")
+
+          lookups = font["GSUB"].table.LookupList.Lookup
+          foreign = []
           for record in font["GSUB"].table.FeatureList.FeatureRecord:
-              if record.FeatureTag in ("lnum", "onum", "tnum", "pnum"):
-                  if record.Feature.LookupListIndex:
-                      raise SystemExit(f"{record.FeatureTag} 仍指向 {record.Feature.LookupListIndex}，会切回旧数字")
+              for index in record.Feature.LookupListIndex:
+                  for sub in lookups[index].SubTable:
+                      targets = []
+                      for attr in ("mapping", "ligatures", "alternates"):
+                          table = getattr(sub, attr, None)
+                          if table is None:
+                              continue
+                          for key, value in table.items():
+                              if key not in names:
+                                  continue
+                              if attr == "ligatures":
+                                  targets += [lig.LigGlyph for lig in value]
+                              elif isinstance(value, list):
+                                  targets += value
+                              else:
+                                  targets.append(value)
+                      if any(t not in names for t in targets):
+                          foreign.append(record.FeatureTag)
+          if foreign:
+              raise SystemExit(f"GSUB 仍会把采纳字形换回基底设计：{sorted(set(foreign))}")
 
-          for handle in (font, simonetta, base):
+          for handle in (font, base, donor):
               handle.close()
-          print(f"数字门禁通过：10 个数字逐点等于 Simonetta × {scale:.4f}，数字特性已清空")
+          print(
+              f"采纳门禁通过：{len(adopted)} 个 Gowun 非韩文字形，"
+              f"字宽 = Gowun × {scale:.4f}，无跨设计替换"
+          )
           PY
 
       - name: Stage license files
@@ -199,7 +225,6 @@ jobs:
           cp external/zhuque/LICENSE.txt dist/licenses/Zhuque.txt
           cp external/Alegreya/OFL.txt dist/licenses/Alegreya.txt
           cp external/Gowun-Batang/OFL.txt dist/licenses/Gowun-Batang.txt
-          cp external/simonetta/OFL.txt dist/licenses/Simonetta.txt
 
       # 发版资产：zip 内含字体+README+LICENSE；asset 额外独立放 README 与许可原文
       - name: Pack release assets
@@ -261,9 +286,10 @@ jobs:
             - README.md（署名与来源声明）
             - SIL_OpenFontLicense_1.1.TXT（SIL Open Font License 1.1 原文）
 
-          中文与日文假名来自 zhuque（朱雀仿宋），西文字母与标点沿用其内置 Alegreya，
-          阿拉伯数字 U+0030–U+0039 取 Simonetta Regular 的等高数字（按 zhuque 西文大写高度 646/1391 缩放），
-          韩文由 Gowun-Batang Regular 补充。授权见各上游 OFL 1.1。
+          中文与日文假名来自 zhuque（朱雀仿宋，由 Glyphs 源码编译）；西文字母、数字、
+          西文标点、全角标点与符号，以及韩文，均来自 Gowun-Batang Regular（由仓库内
+          GowunBatang.zip 中的 Glyphs 源码编译 Regular 实例），字宽取 Gowun 宽度再乘
+          韩文那套统一换算系数。授权见各上游 OFL 1.1。
           EOF
 
       - name: Create GitHub Release

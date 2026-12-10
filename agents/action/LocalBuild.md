@@ -138,7 +138,10 @@ tmp/
 
 - `build/work/FulinSemiFang/inputs/ZhuqueFangsong.ttf`：由 `.glyphspackage` 编译出的基底；`--base` 可替换为外部预编译 TTF。
 - `build/work/FulinSemiFang/zhuque-work/`：FontCompiler 的阶段产物（`masters.json`、designspace、`masters/*.ufo`）；`masters.json` 记录源路径与 mtime，源未变则复用 UFO。
-- `build/work/FulinSemiFang/donors/GowunBatang-Regular-hangul.ttf`：Regular donor 的 Hangul 子集。
+- `build/work/FulinSemiFang/inputs/GowunBatang.glyphs`：由 `external/Gowun-Batang/sources/GowunBatang.zip` 解压出的 Gowun 源（114 MB，源 zip 未变则复用）。
+- `build/work/FulinSemiFang/inputs/GowunBatang-Regular.ttf`：由上述源码编译出的 Regular 实例，作为 donor；`--regular` 可替换为现成 TTF。
+- `build/work/FulinSemiFang/gowun-work/`：Gowun 编译的阶段产物（同 zhuque，`masters.json` 里带 `instance` 字段，换实例会重编）。
+- `build/work/FulinSemiFang/donors/GowunBatang-Regular-adopted.ttf`：donor 子集（韩文 + 全部采纳码位），旁边 `.stamp.json` 记录 donor 与基底的路径、字节数。
 - `build/FulinSemiFang/FulinSemiFang-Regular.ttf`：最终 TTF。上游 Zhuque 只有 Regular，构建只产出这一款，不生成 Bold。
 
 ## 八、运行示例
@@ -161,13 +164,15 @@ FulinSemiFang：
 ```powershell
 python src/FulinSemiFang/build.py `
   --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage `
-  --regular external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf `
+  --gowun-source external/Gowun-Batang/sources/GowunBatang.zip `
   --output-dir build/FulinSemiFang `
   --work-root build/work/FulinSemiFang `
   --batch-size 500 `
   --version 0.1.0 `
   --log-file log/FulinSemiFang/local-build.log
 ```
+
+Gowun 侧从 zip 里的 Glyphs 源编译 Regular 实例（首次约 13 分钟：Glyphs→UFO 约 3.5 分钟、峰值内存约 2.6 GB），之后命中缓存；只想快速比对时可改传 `--regular <现成 GowunBatang-Regular.ttf>` 跳过编译。
 
 需要多份日志时，在 `--log-file` 上带时间戳（如 `local-build-20261203-0955.log`），不要用 `>` 重定向覆盖既有日志。
 
