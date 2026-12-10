@@ -19,6 +19,8 @@ Gowun-Batang 고무바탕（SIL OFL 1.1）提供韩文，并且符号覆盖明�
 | 全角空格 U+3000 | zhuque（保持 1 em） | SIL OFL 1.1 |
 | Gowun 未覆盖的拉丁扩展字母 | zhuque 内 Alegreya | SIL OFL 1.1 |
 | 韩文 | Gowun-Batang Regular | SIL OFL 1.1 |
+| 带圈带点数字 ⓵–⓾ ⒈–⒛、数学运算符缺口（`--chillkai-gentium-numath`） | ChillKai | SIL OFL 1.1 或 OGDL 1.0 |
+| 制表符整区 U+2500–257F（`--chillkai-gentium-symtab`） | ChillKai | SIL OFL 1.1 或 OGDL 1.0 |
 
 边界：正则只有一条——**Gowun 的每一个非韩文码位都采纳，唯一例外是 U+3000**。U+3000 保持 1 em（1000），否则全角缩进与两端对齐会错位；Gowun 的 U+3000 是 900。空白其余码位（U+0020 = 310、U+00A0 = 310、U+2002 = 500、U+2003 = 1000、U+2005 = 250）同样采纳 Gowun 的文字设计，只改字宽、无轮廓。
 
@@ -71,6 +73,18 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 
 1,227 个采纳码位逐个核对：`advance` 全部等于 `round(Gowun advance × 0.942214)`，`lsb` 全部等于 xMin，包围盒与「Gowun 包围盒 × scale + dy」一致（0 例外），无空轮廓（除 7 个空白字符），`glyf` 指令为 0。基底已有的 665 个码位全部与旧成品不同，证明确实是替换而非保留。
 
+补 ChillKai 后的第二轮（`tmp/semifang-numath/dist/`，同样 TTF 直抽，两个 ChillKai 开关全开）：
+
+| 项目 | 不带开关 | 带开关 |
+|---|---|---|
+| cmap 码位 | 24,710 | 25,008（+298） |
+| 字形数 | 25,718 | 26,084（+366） |
+| U+2200–22FF | 48/256 | 256/256 |
+| 带圈带点数字（30 个） | 0/30 | 30/30 |
+| U+2500–257F | 68/128，advance 942 | 128/128，advance 1000，格子 1 em |
+
+归属：12,217 基底保留 + 12,493 Gowun 采用 + 298 ChillKai 补入 = 25,008。上表第一轮成品的纵向数值（`①` 的 −123…800、`1` 的 +56…716）测于拉丁锚点还在「Gowun 抬升位」的旧版本；当前 `build.py` 已把拉丁锚点落到 zhuque 自己的基线 −12，两轮数值不可直接对比。
+
 ## 字宽变化的可见后果
 
 按「全面采用 Gowun 宽度并施加同一系数」的要求，以下变化是设计选择而非缺陷：
@@ -82,7 +96,7 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 | 破折号 —、省略号 … | 1000 | 848 | 破折号不再跨满一个字 |
 | 带圈／括号数字 ① ⑴ | 缺 | 1036 | 宽于一个字（Gowun 原设计 1100） |
 | 罗马数字 Ⅰ ⅰ | 缺 | 264 | 比例宽度，不占一个字 |
-| 制表符 ─ │ ┌ | 缺 | 942 | 不占一个字，横竖线无法首尾相接 |
+| 制表符 ─ │ ┌ | 缺 | 942 | 不占一个字，横竖线无法首尾相接；开 `--chillkai-gentium-symtab` 后为 1000 且按 em 对齐 |
 | 拉丁大写 A | 584 | 641 | 随 Gowun 侧宽 |
 | 拉丁小写 a | 466 | 466 | 恰好相同（Gowun 495 × 0.9422） |
 | 数字 0 / 1 | 537 / 314 | 509 / 424 | 不再是等高窄数字，随 Gowun 比例 |
@@ -114,8 +128,8 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 
 - Gowun 覆盖不到的拉丁扩展字母仍是 Alegreya 设计：Latin Extended-B 30 个、Latin Extended Additional 67 个。它们的复合字形可能引用已被替换的基础字母，属混合设计。
 - 竖排变体 `vert`/`vrt2` 随剪枝一并去掉（原本指向 zhuque 的竖排标点）。竖排中文标点因此直接使用 Gowun 的横向设计，不再移位；若日后需要竖排排版，应另行从 Gowun 派生竖排字形，而不是取回 zhuque 的。
-- Gowun 也没有的 82 个 GB2312 符号仍然缺失：㈠–㈩、ㄅ–ㄩ、⒈–⒛、┄–┋、Ⅺ Ⅻ、∷ ≌ ≮ ≯、々。
-- 制表符按 Gowun 字宽 942 落地，横线无法首尾相接；需要能连线的表格请改用等宽制表方案。
+- Gowun 也没有的 82 个 GB2312 符号在默认构建里仍然缺失：㈠–㈩、ㄅ–ㄩ、⒈–⒛、┄–┋、Ⅺ Ⅻ、∷ ≌ ≮ ≯、々。开 `--chillkai-gentium-numath` 后降到 58（补上 ∷≌≮≯ 与 ⒈–⒛）。
+- 制表符在默认构建里按 Gowun 字宽 942 落地，横线无法首尾相接；开 `--chillkai-gentium-symtab` 后整区换成 ChillKai、advance 恒 1000、格子按 em 定位，才能连线制表。
 - 基底以数字/字母为组件的其他字形（如带圈字母、预组合字符）仍是 Alegreya 派生轮廓，未重绘。
 
 ## 上游来源：从 Glyphs 源编译 Regular，不取公开成品
@@ -125,34 +139,100 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 - **zhuque**：`external/zhuque/src/ZhuqueFangsong.glyphspackage` → `FontCompiler.compile_glyphs_to_ttf()` → `build/work/FulinSemiFang/inputs/ZhuqueFangsong.ttf`，作为合并基底。
 - **Gowun**：子模块里跟踪的是 `external/Gowun-Batang/sources/GowunBatang.zip`（14 MB，内含 `GowunBatang.glyphs` 114 MB）。构建时先解压到 `build/work/FulinSemiFang/inputs/GowunBatang.glyphs`，再编成 `build/work/FulinSemiFang/inputs/GowunBatang-Regular.ttf`（8.4 MB）作为 donor；`fonts/ttf/GowunBatang-Regular.ttf` 那份公开成品不再进入链路，只留作 `--regular` 的离线比对回退。
 
+两侧都走流式加载：zhuque 的 `.glyphspackage` 逐 `.glyph` 解析，Gowun 的单文件 `.glyphs` 按字节区间切分后逐段解析，字形转完即落盘驱逐。同一份 Gowun 源，整树解析的 Glyphs→UFO 子进程峰值 2 615 MB，流式后 147 MB；编出的 donor 与整树版字节数相同、逐字形轮廓无差异。CI 用默认 `--work-root build`（产物落 `build/inputs/`），本地建议显式给 `--work-root build/work/FulinSemiFang`。workflow 只传 `--zhuque` 与 `--gowun-source`，并在构建后用日志断言「没有走成品 TTF 回退」。
+
 Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` 只支持单 master。**Regular 实例恰好落在 60 那个 master 上，不需要插值**：`compile_glyphs_to_ttf(..., instance="Regular")` 先让 glyphsLib 生成 designspace，再按 `styleName` 找到实例、要求其实例位置与某个 master 完全重合，然后直接采用那个 master。若将来实例落到两个 master 之间，代码会明确抛「插值导出未实现」，而不是悄悄产出错的字重。Bold 同理可用 `--gowun-instance Bold` 导出，但 FulinSemiFang 只产出 Regular。
 
 两处缓存都以 mtime 判定：解压出的 `.glyphs` 看 zip 的 mtime，编译出的 TTF 看 `.glyphs` 的 mtime，donor 子集额外写一份 `.stamp.json`（记录 donor 与基底的路径、字节数），所以「源码编译」与「成品回退」来回切换时不会误用上一份子集。
 
 1. `is_donor_glyph(cp)`：除韩文与 U+3000 外的全部 Gowun 码位。
-2. `_donor_scale()`：从源字体重算 `scale`/`dy`/汉文体高/韩文体高。
+2. `_donor_params()`：从源字体重算 `scale`（韩文体高 = 0.99 × 汉字体高）、供体自身拉丁基线 `baseline`，以及两个锚点的落点——`offset_hangul`（韩文底贴汉字底）与 `offset_latin`（供体基线落到 zhuque 自己的拉丁基线）。
 3. `resolve_gowun_source()` / `compile_gowun_regular()`：zip → 解压 → 编 Regular 实例 → donor TTF（`build/.../inputs/GowunBatang-Regular.ttf`）；不传 `--regular` 时走这条路。
 4. `_collect_donor_codepoints()` / `_prepare_donor_part()`：donor 子集抽「基底缺失的韩文 + 基底缺失的采纳码位」，产物缓存为 `donors/GowunBatang-Regular-adopted.ttf`，旁边 `.stamp.json` 记录 donor 身份（规则变化时须换名，缓存只看 mtime）。
-5. `apply_donor_transform()`：韩文与全部采纳码位共用同一个 `Transform(scale, 0, 0, scale, 0, dy)`；`hmtx = (round(advance × scale), xMin)`；遇到一字两码位冲突时走 `_clone_glyph_for_codepoint()`。
+5. `apply_donor_transform()`：韩文与 `HAN_ANCHOR_RANGES` 里的表意标点走汉字锚点 `Transform(scale,0,0,scale,0,dy_hangul)`，西文/数字/西文标点/一般符号走拉丁锚点 `dy_latin`（两者共用 `scale` 与 `baseline`，只是基线落点不同）；`hmtx = (round(advance × scale), xMin)`；遇到一字两码位冲突时走 `_clone_glyph_for_codepoint()`。重绘后 `_verify_anchor()` 断言两个锚点都落在预期位置。
 6. `prune_foreign_substitutions()`：按上述规则剪 GSUB。
 7. `update_latin_metrics()`：`sCapHeight`/`sxHeight` 由替换后的 `H`/`x` 重算（637/452 → 711/489）。
 8. `--simonetta` 为可选（`nargs="?"`，裸写取内置 ttx），默认不启用；启用时 Simonetta 数字在上述变换之后覆盖 U+0030–U+0039，版权串才追加 Simonetta 一段。
-9. 版本与字重：只产出 Regular，不接收 `--bold`，不生成 `FulinSemiFang-Bold.ttf`（见 `agents/review/FulinSemiFangBoldInvestigation.md`）。
+9. `--chillkai-gentium-numath` 为可选（同样 `nargs="?"`，裸写取 `external/Chillkai-release/ChillKai/ChillKai.ttf`），默认不启用；启用时 `apply_chillkai_numath()` 在 Gowun 变换之后、GSUB 剪枝之前补入第三来源的 238 个码位，版权串才追加 ChillKai 一段（见下节）。
+10. `--chillkai-gentium-symtab` 为可选（同一份 ChillKai），默认不启用；启用时 `apply_chillkai_symtab()` 把 U+2500–257F **整区**换成 ChillKai（顶掉 Gowun 的 68 个、补上缺的 60 个），advance 强制 1000、格子按 em 框定位（见下节）。
+11. 版本与字重：只产出 Regular，不接收 `--bold`，不生成 `FulinSemiFang-Bold.ttf`（见 `agents/review/FulinSemiFangBoldInvestigation.md`）。
 
 ## 验收
 
-- 1,227 个采纳码位全部在位；`advance == round(Gowun advance × scale)`；`lsb == xMin`；包围盒等于「Gowun 包围盒 × scale + dy」；无空轮廓；`glyf` 指令为 0。
+- 1,227 个采纳码位全部在位；`advance == round(Gowun advance × scale)`；`lsb == xMin`；包围盒等于「Gowun 包围盒 × scale + 所属锚点的 dy」；无空轮廓；`glyf` 指令为 0。
+- 两个锚点：韩文底 = 汉字底（±1），merge 后实测的拉丁基线 = zhuque 原来的拉丁基线（±1）。
 - 基底已有的 665 个采纳码位轮廓必须与上一版不同（证明是替换）。
 - 保护项：U+3000 仍为 1000；11,172 个韩文音节 advance 分布与上一版逐档一致；旧成品 24,148 个码位零丢失。
 - GSUB 不存在「源为采纳字形、目标非采纳字形」的映射。
 - `sCapHeight`/`sxHeight` 等于替换后 `H`/`x` 的 yMax。
-- 全角 ASCII 覆盖 94/94，GB2312 非汉字缺口 290 → 82。
+- 全角 ASCII 覆盖 94/94，GB2312 非汉字缺口 290 → 82（开 ChillKai 补字后 58）。
+- 开 `--chillkai-gentium-symtab` 时：U+2500–257F 覆盖 128/128、全部 advance = 1000、墨迹不越出 `−150…850` × `0…1000`；`─ │ ┼` 必须正好贴到格子四边，相邻格连线不断。
+- 制表符连通性：按 1 em 行距渲染 2×2 表后数连通域，细线 / 粗线各 1 块、双线 5 块（外圈 1 + 每格内环 4），任一线型块数变多即为断开。
 - 用 `src/FontRender` 出「西文 + 数字 + 西文标点」「全角形式」「中文标点 + 汉字混排」三组样张，重点确认中文标点收紧 15%、书名号半字宽、制表符断线、数字比例宽是否可接受。
 - 采纳字形纵向范围落在 `head` 包围盒内。
 
 ## 可选方案：Simonetta 数字（默认关闭）
 
 早期方案让 `external/simonetta` 的 Simonetta Regular 提供 10 个等高数字，缩放 `646/1391 ≈ 0.4644`（对齐 Alegreya 大写高度），Simonetta 没有 ttx 之外的二进制，构建前用 `TTFont.importXML` 组装。现在数字统一取 Gowun，该方案只在显式传 `--simonetta` 时启用，用于对比或用旧数字方案出样张；启用时才在 `name` ID 0 追加 `Copyright (c) 2011, BrownFox (www.brownfox.org), with Reserved Font Name "Simonetta"`。
+
+## 第三来源：ChillKai（两个独立开关，默认关闭）
+
+ChillKai（`external/Chillkai-release/ChillKai/ChillKai.ttf`，upem 1000）只做两件事，各有一个开关：`--chillkai-gentium-numath` 补字（只填空位、不覆盖），`--chillkai-gentium-symtab` 制表符（整区替换、必须覆盖）。两者可单独开、也可同时开。
+
+### 补字：带圈带点数字 + 数学运算符（`--chillkai-gentium-numath`）
+
+zhuque 与 Gowun 都没有的两块码位由 ChillKai 补齐，两块合并在**同一个开关**里：
+
+| 组 | 码位 | 数量 | 落地方式 |
+|---|---|---|---|
+| 带圈数字 ⓵–⓾ | U+24F5–U+24FE | 10 | 对齐成品 ① 的外径与圆心 |
+| 带点数字 ⒈–⒛ | U+2488–U+249B | 20 | 对齐成品数字的体高与底边 |
+| 数学运算符缺口 | U+2200–U+22FF 中成品没有的 | 208 | 对齐成品已有数学符号的体高中位数与底边中位数 |
+
+**只补空位，不覆盖**：`apply_chillkai_numath()` 逐码位先看合并后 cmap，已有的一律跳过，所以 zhuque / Gowun 永远优先，ChillKai 只填两者都缺的部分。成品该区块原有 48 个数学符号（来自 Gowun），补完后 U+2200–22FF 覆盖 256/256。
+
+**参数在构建时反解，不写死**（`_chillkai_anchors()`）：
+
+| 组 | 参照 | 实测 scale | 实测 dy |
+|---|---|---|---|
+| ⒈–⒛ | 成品 `1`（U+0031）的 yMin/yMax | 1.0510 | 9.02 |
+| ⓵–⓾ | 成品 `①`（U+2460）的外径与中心 | 1.1803 | −87.13 |
+| 数学运算符 | 成品 U+2200–22FF 已有字形的 `_body_median()` | 1.0894 | 8.86 |
+
+字宽照 ChillKai 原值（数字恒 1000；数学符号多数 1000，少数 439 / 513），轮廓在字身内水平居中。落地后 ⒈ 落到 `−12…648` 与成品 `1` 同框，⓵ 落到 `−191…732`、外径 923 与 `①` 完全同框，数学符号体中位数 577.0 / 底 5.0（对照原有 48 个：577.0 / 4.5）。
+
+新增字形命名 `uni<CP>.chillkai`，同时同步 `glyphOrder`、`glyf`、`hmtx` 与全部 cmap 子表（format 4/12 均能承载 BMP）。启用时 `name` ID 0 前置 `Copyright (c) 2018-2022 ChillType (ChillKai).`（该字体 name ID 13 允许在 OGDL 1.0 与 SIL OFL 1.1 之间二选一，仓库内 `external/Chillkai-release/` 带 OFL 文本）。
+
+已知副作用（实测，接受）：
+
+- U+2226 ∦ 的字身只有 513，缩放后墨迹比字身宽约 23 单位；它是这批里唯一的窄字身数学符号。
+- 10 个字形下缘低于 `hhea` descent −150（最低 ∦ 约 −257），与成品 `①` 已到 −191 属同一类既有现象，不是新增缺陷。
+- 数学符号多数字宽 1000，与 Gowun 那 48 个的 612 半角宽并存；这是 ChillKai 自身设计，未改动。
+
+顺带效果：GB2312 缺口从 82 降到 58（补上 ∷≌≮≯ 与 ⒈–⒛ 共 24 个）。剩下 58 个（ⅪⅫ、┄–┋、々、ㄅ–ㄩ、㈠–㈩）ChillKai 其实全都有，但不在本开关的两个码区内；若要把开关扩成「GB2312 缺口兜底」，只需再加这三个小区间。
+
+### 制表符整区（`--chillkai-gentium-symtab`）
+
+Gowun 的制表符**根本没法用来制表**：字宽 942 而不是 1 em，格子也只有 942 高（`─` 墨迹 0…942、`│` −132…810），按 1 em 排版时行列之间会裂开 58 单位；而且 Gowun 只给了 68 个，缺 60 个（双线段、圆角段全缺）。ChillKai 是标准做法：128/128 全有、字宽恒 1000、格子 1000 高（`┼` 墨迹 0…998 × −199…799）。
+
+所以这一块**整区替换**，不是「只补空位」：
+
+| 项目 | 处理 |
+|---|---|
+| 码位 | U+2500–257F 全部 128 个，顶掉 Gowun 的 68 个、补上缺的 60 个 |
+| `advance` | 强制等于 em（1000），网格才对得上 |
+| 缩放 | **全表统一 1.000**（细线格 998、粗线/双线格 1000 的差交给裁剪补平）；不分套。个别字确实接不住邻居时才往 `SCALE_OVERRIDES` 加例外，并在此记原因 |
+| 落位 | 取墨迹带心（横臂 y 中、竖臂 x 中；转角按 10%/90% 两条扫描线取平均，无交点的转角直接用 10% 线），把带心强制压到 `y = 350`、`x = 500`，逐字 `dx/dy` 查表，构建时不拟合 |
+| 裁剪 | **统一挡位 996**（窗口 `[2,998]`，即 `CROP_SCALE = 1000/996`）→ 正好映射到 `0…1000 × −150…850` |
+| 贴边外扩 | 只把已贴住 em 框四边的墨迹整体外推 10 单位（`BLEED=10`），不贴边的笔画不动：不加粗、带心不变 |
+| 成套尺寸归一 | ① `═` 重画为双线标准截面 `290.3…331.4 / 369.6…409.7`（源里是 31/30，比同套的 40 厚 9~10 单位）；② 源里的**细线有两套模数**——纯细线 30.2/32.2，而粗细混线型的细臂、`╴╵╶╷` 半格一律按 40 模数（横 41.2、竖 40.2）画，直接落地会让 `─┞─` 这一格里横线厚出 11 单位。`symtab._normalize()` 在缩放到 em 框之后、外扩之前把这些细臂削回细线模数（只削该臂外缘、且避开垂直方向有墨迹的一侧），削量关于带心对称，削完仍对 350/500 |
+| 虚线族 | `┄┅┆┇┈┉┊┋╌╍╎╏` 不参与归一：源里是单根 40 模数虚线（横 41.2、竖 40.2），`╌╎` 正好等于双线单条 41/40，自成一套、不与实线搭接 |
+| 收尾清理 | 源里 `╗ ╡ ╪` 等字是两片重叠墨，搬进格子后重叠处剩 1 单位厚长条、外扩再平移一次就跑出格边 20 单位。`symtab._clean()` 在最后做三件事：合并重叠轮廓、把墨迹收进 `−10…1010 × −160…860`、丢掉宽度 <1.2 单位的毛刺。实测 128 字无一越出外扩框，镜像字左右边界差 ≤1 单位 |
+| 落地实测 | em 框浮点：`─` 334.9…365.1（30.2）、`│` 483.9…516.1（32.2）、`━` 290.8…409.2、`┃` 440.8…559.2（均 118.5）；`glyf` 是整数坐标，落地后为 `─` 335…365、`│` 484…516、`━` 291…409、`┃` 441…559（即 30/32/118），全表带心 350.0/500.0、advance 1000 |
+
+相邻格之间的线是**墨迹相接或相叠**（贴边外扩 10 单位压住 hinting 的亚像素收边），行列都不再断线。验收用 `.trae/coverage/verify_symtab_junctions.py`：1 em 行距下细线表 1 块、粗线表 1 块、双线表 5 块、细竖粗横 1 块、粗竖细横 1 块、`─╼─`/`━╾━`/`│╽│`/`│╿│` 各 1 块，em = 96/192/384 三档全通过。
+
+唯一残留：4 个圆角 ╭╮╰╯ 的弧端与弧身厚度是源里的圆弧设计（沿弧线自然变厚），未动。
 
 ## 上游字重与斜体统计
 

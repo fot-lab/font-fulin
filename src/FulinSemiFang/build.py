@@ -9,9 +9,16 @@ fullwidth forms, spaces) plus Gowun's Hangul is extracted with
 ``FontCompiler.extract_ttf`` (streaming, low memory) and either appended or
 redrawn in place via ``FontCompiler.append_ttf``.
 
-Every adopted Gowun glyph rides on one shared conversion: the Hangul
-body-height ratio sets ``scale`` and ``dy``, and all other glyphs reuse exactly
-that transform (width follows ``advance × scale``, no per-glyph correction).
+Every adopted Gowun glyph rides on one shared conversion, described by
+``(scale, baseline, offset_han, offset_lat)``: ``scale`` comes from the Hangul
+body-height ratio, ``baseline`` is the donor's own measured Latin baseline, and
+the two offsets are where that baseline lands under each anchor -- ``offset_han``
+puts the Hangul bottom on the Han bottom, ``offset_lat`` puts the donor Latin
+baseline on zhuque's own Latin baseline. The raw glyph-space translation is
+``offset - scale * baseline`` per anchor. Only Hangul and the ideographic marks
+in ``HAN_ANCHOR_RANGES`` take the Han anchor; letters, digits, Western
+punctuation and symbols take the Latin anchor (width follows ``advance × scale``,
+no per-glyph correction).
 
 Only Regular is produced: the upstream Zhuque Fangsong has a single Regular
 master and no bold (or italic) source, so a "Bold" file could only be the
@@ -29,9 +36,11 @@ import statistics
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from fontTools.ttLib import TTFont
 from fontTools.misc.transform import Transform
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -50,6 +59,14 @@ DEFAULT_GOWUN_REGULAR = (
 """Upstream prebuilt TTF, kept only as the ``--regular`` offline fallback."""
 GOWUN_INSTANCE = "Regular"
 DEFAULT_SIMONETTA = REPO_ROOT / "external" / "simonetta" / "Simonetta-Regular.ttf.ttx"
+# ChillKai：第三个来源，只补 zhuque 与 Gowun 都没有的两类码位——带圈带点数字
+# （⓵–⓾ U+24F5–24FE、⒈–⒛ U+2488–249B）与数学运算符区（U+2200–U+22FF）的缺口。
+DEFAULT_CHILLKAI = REPO_ROOT / "external" / "Chillkai-release" / "ChillKai" / "ChillKai.ttf"
+CHILLKAI_DIGIT_RANGES = ((0x2488, 0x249B), (0x24F5, 0x24FE))
+CHILLKAI_MATH_RANGE = (0x2200, 0x22FF)
+# 制表符整区改用 ChillKai（不再用 Gowun 的）：制表符必须 1 em 一格、线到边界才不断线，
+# ChillKai 的原格子正好 1000 高，只需按 em 框重定位。落位数值见 symtab.py。
+CHILLKAI_SYMTAB_RANGE = (0x2500, 0x257F)
 STYLE = "Regular"
 DIGIT_NAMES = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
@@ -63,14 +80,61 @@ HANGUL_RANGES = (
 )
 
 DONOR_DROP_TABLES = ("GSUB", "GPOS", "GDEF", "DSIG", "vhea", "vmtx")
+# 走汉字锚点（供体基线落到「韩文底贴汉字底」处）的码位。
+# 默认锚点是拉丁锚点（供体基线落到 zhuque 自己的拉丁基线），只有以下这些
+# 「按字面满格设计、与汉字同属一格」的标点/符号改用汉字锚点：
+#   * 制表符：满格方框，必须落在字面内；
+#   * CJK 标点与全角括号引号：zhuque 自己画在字面中央，实测只有汉字锚点贴合；
+#   * 破折号 U+2014：zhuque 画在字面中部；
+#   * 带圈/带括号韩文：它们是韩文，跟着韩文走；
+#   * 全角符号里供体画成满格记号的那几个（＃（）＊，－／＠［＼］｛｜｝～）。
+# 、和。 是例外：供体把它们画在拉丁基线上，实测与 zhuque 的拉丁基线一致，
+# 因此留在拉丁锚点（见 .trae/semifang-hangul-align/anchor-classification.md）。
+HAN_ANCHOR_RANGES = (
+    (0x2014, 0x2014),  # — 破折号
+    (0x2500, 0x257F),  # 制表符
+    (0x3003, 0x3003),  # 〃
+    (0x3008, 0x3011),  # 〈〉《》「」『』【】
+    (0x3013, 0x3015),  # 〓〔〕
+    (0x301C, 0x301C),  # 〜
+    (0x3200, 0x321C),  # ㈀..㈜带括号韩文
+    (0x3260, 0x327B),  # ㉠..㉻带圈韩文
+    (0xFF03, 0xFF03),  # ＃
+    (0xFF08, 0xFF0A),  # （）＊
+    (0xFF0C, 0xFF0D),  # ，－
+    (0xFF0F, 0xFF0F),  # ／
+    (0xFF20, 0xFF20),  # ＠
+    (0xFF3B, 0xFF3D),  # ［＼］
+    (0xFF5B, 0xFF5E),  # ｛｜｝～
+)
+
 # 韩文字面高度相对汉字体高的上限：缩放后韩文体高 = 该系数 × 汉字体高，不超过 0.99。
 HANGUL_BODY_RATIO = 0.99
 # 全角空格必须恒为 1 em，否则全角缩进与两端对齐会错位，故不随西文一起换成 Gowun。
 IDEOGRAPHIC_SPACE = 0x3000
+# 供体自身基线的实测样本：只取平底（不带 overshoot）的拉丁字母。
+# 圆形字母（o c e s…）的底边比基线低约 15 em，混进来会把基线估偏。
+DONOR_BASELINE_GLYPHS = (
+    "H", "I", "E", "T", "M", "N", "X", "Y", "L", "F", "B", "D", "P", "Z",
+    "m", "n", "r", "x",
+)
 
 
 def is_hangul_codepoint(cp: int) -> bool:
     return any(lo <= cp <= hi for lo, hi in HANGUL_RANGES)
+
+
+def uses_han_anchor(cp: int) -> bool:
+    """Return True when ``cp`` rides the Han anchor instead of the Latin anchor.
+
+    Hangul always does; so do the ideographic marks listed in
+    :data:`HAN_ANCHOR_RANGES`. Everything else -- Latin letters, digits, ASCII
+    punctuation, quotes, ellipsis, symbols, fullwidth Latin -- rides the Latin
+    anchor so it lines up with zhuque's own Latin baseline.
+    """
+    if is_hangul_codepoint(cp):
+        return True
+    return any(lo <= cp <= hi for lo, hi in HAN_ANCHOR_RANGES)
 
 
 def is_donor_glyph(cp: int) -> bool:
@@ -96,6 +160,7 @@ COPYRIGHT = (
 SIMONETTA_COPYRIGHT = (
     "Copyright 2011 BrownFox (www.brownfox.org), with Reserved Font Name \"Simonetta\";"
 )
+CHILLKAI_COPYRIGHT = "Copyright (c) 2018-2022 ChillType (ChillKai)."
 LICENSE_TEXT = (
     "This Font Software is licensed under the SIL Open Font License, "
     "Version 1.1. This license is available with a FAQ at: "
@@ -440,14 +505,140 @@ def _body_median(font: TTFont, predicate) -> tuple[float, float]:
     return statistics.median(tops), statistics.median(bottoms)
 
 
-def _donor_scale(base: TTFont, donor: TTFont) -> tuple[float, float, float, float]:
-    """Return ``(scale, dy, han_body, hangul_body)`` computed from the sources."""
+class DonorTransform(NamedTuple):
+    """Gowun → 成品：一个缩放、一个供体基线、两个锚点位移。
+
+    ``scale``         x/y 共用（韩文体高 = ``HANGUL_BODY_RATIO`` × 汉文体高）。
+    ``baseline``      供体自身基线，从平底拉丁字母实测，不是 0。
+    ``offset_hangul`` 汉字锚点下供体基线落到的 y：
+                      ``hx_min - scale * (ko_min - baseline)``，令韩文音节底部
+                      落到汉字底部。
+    ``offset_latin``  拉丁锚点下供体基线落到的 y：zhuque 自己的拉丁基线
+                      （当前 -12），让西文与 zhuque 原有拉丁逐字对齐。
+
+    两个 offset 都是「供体基线最终落在哪」，字形坐标里的平移量分别是
+    ``offset - scale * baseline``。``baseline`` 与 ``offset`` 只以这个复合量
+    出现，单独改 ``baseline`` 而不改 ``offset`` 不会改变任何轮廓；分开写是为了
+    让「基线差」显式可读。
+
+    为什么需要两个锚点：供体自身的韩文与拉丁共用一条基线，但两者的跨度比例
+    与 zhuque 不同（Gowun「拉丁基线→韩文底」173，zhuque「拉丁基线→汉字底」
+    95）。锚韩文底，拉丁就整体抬高 68 em；锚拉丁，韩文底就掉到汉字底之下
+    68 em。两个锚点各按各的参照对齐，是唯一能同时满足「韩文底=汉字底」和
+    「拉丁=zhuque 拉丁」的做法。哪些码位走哪个锚点见 ``HAN_ANCHOR_RANGES``。
+    """
+
+    scale: float
+    baseline: float
+    offset_hangul: float
+    offset_latin: float
+    han_body: float
+    hangul_body: float
+
+    @property
+    def dy_hangul(self) -> float:
+        """Raw glyph-space translation for the Han/Hangul anchor."""
+        return self.offset_hangul - self.scale * self.baseline
+
+    @property
+    def dy_latin(self) -> float:
+        """Raw glyph-space translation for the Latin anchor."""
+        return self.offset_latin - self.scale * self.baseline
+
+
+def _latin_baseline(font: TTFont, who: str) -> float:
+    """Return ``font``'s own Latin baseline y, measured from flat-bottom letters.
+
+    Both sources draw their outlines well away from the coordinate origin, so the
+    origin cannot be used as the baseline. Only flat-bottom letters are sampled
+    (round letters overshoot by ~15 em) and the median is taken so one odd design
+    cannot move the estimate.
+    """
+    glyf = font["glyf"]
+    cmap = font.getBestCmap()
+    values: list[int] = []
+    for char in DONOR_BASELINE_GLYPHS:
+        name = cmap.get(ord(char))
+        if name is None:
+            continue
+        glyph = glyf[name]
+        if glyph.numberOfContours == 0 and not glyph.isComposite():
+            continue
+        values.append(int(glyph.yMin))
+    if not values:
+        raise RuntimeError(
+            f"{who} exposes no flat-bottom Latin glyphs; cannot locate its baseline"
+        )
+    baseline = float(statistics.median(values))
+    if not -400.0 < baseline < 400.0:
+        raise RuntimeError(f"{who} Latin baseline out of plausible range: {baseline}")
+    return baseline
+
+
+def _donor_params(base: TTFont, donor: TTFont) -> DonorTransform:
+    """Return ``(scale, baseline, offset_hangul, offset_latin)`` plus body heights.
+
+    ``scale`` comes from the Hangul/Han body-height ratio, ``baseline`` and
+    ``offset_latin`` are measured from the two sources, and ``offset_hangul``
+    closes the Hangul-bottom anchor:
+
+    ``scale = HANGUL_BODY_RATIO * han_body / hangul_body``
+    ``offset_hangul = hx_min - scale * (ko_min - baseline)``
+    """
     hx_top, hx_min = _body_median(base, lambda cp: 0x4E00 <= cp <= 0x9FFF)
     ko_top, ko_min = _body_median(donor, lambda cp: 0xAC00 <= cp <= 0xD7A3)
     scale = HANGUL_BODY_RATIO * (hx_top - hx_min) / (ko_top - ko_min)
-    # 底边中位对齐汉字底部：缩放后韩文底部 = ko_min * scale，平移到 hx_min。
-    dy = hx_min - ko_min * scale
-    return scale, dy, hx_top - hx_min, ko_top - ko_min
+    baseline = _latin_baseline(donor, "donor")
+    return DonorTransform(
+        scale=scale,
+        baseline=baseline,
+        offset_hangul=hx_min - scale * (ko_min - baseline),
+        offset_latin=_latin_baseline(base, "zhuque"),
+        han_body=hx_top - hx_min,
+        hangul_body=ko_top - ko_min,
+    )
+
+
+def _donor_scale(base: TTFont, donor: TTFont) -> tuple[float, float, float, float]:
+    """Return ``(scale, dy, han_body, hangul_body)``.
+
+    Kept for the CI gate (``.github/workflows/fulin-semifang.yml``), which
+    recomputes the numbers from source and unpacks four values; ``dy`` is the
+    Han/Hangul anchor. New code should use :func:`_donor_params`.
+    """
+    params = _donor_params(base, donor)
+    return params.scale, params.dy_hangul, params.han_body, params.hangul_body
+
+
+def _verify_anchor(
+    font: TTFont, params: DonorTransform, logger: logging.Logger
+) -> None:
+    """Assert both anchors landed where they should in the merged font."""
+    han_top, han_min = _body_median(font, lambda cp: 0x4E00 <= cp <= 0x9FFF)
+    ko_top, ko_min = _body_median(font, lambda cp: 0xAC00 <= cp <= 0xD7A3)
+    deviation = ko_min - han_min
+    if abs(deviation) > 1:
+        raise RuntimeError(
+            "Hangul bottom drifted %.1f em from the Han bottom (%.1f vs %.1f)"
+            % (deviation, ko_min, han_min)
+        )
+    latin_landing = _latin_baseline(font, "merged")
+    if abs(latin_landing - params.offset_latin) > 1:
+        raise RuntimeError(
+            "Latin baseline landed at %.1f, expected %.1f"
+            % (latin_landing, params.offset_latin)
+        )
+    logger.info(
+        "锚点校验：韩文底 %.1f = 汉字底 %.1f（偏差 %.1f）；"
+        "韩文顶 %.1f / 汉字顶 %.1f；拉丁基线 %.1f（zhuque 原值 %.1f）",
+        ko_min,
+        han_min,
+        deviation,
+        ko_top,
+        han_top,
+        latin_landing,
+        params.offset_latin,
+    )
 
 
 def _clone_glyph_for_codepoint(
@@ -486,30 +677,40 @@ def apply_donor_transform(
     adopted_codepoints: list[int],
     logger: logging.Logger,
 ) -> None:
-    """Redraw every adopted Gowun glyph with one shared transform.
+    """Redraw every adopted Gowun glyph, one anchor per character class.
 
-    Hangul is scaled to ``HANGUL_BODY_RATIO`` of the Han body height and the
-    whole group is shifted down so its median bottom lines up with the Han
-    ideograph bottom. Latin letters, digits, punctuation and symbols ride on
-    exactly the same ``scale``/``dy``: the conversion method is not modified,
-    only extended to every Gowun glyph.
+    Two transforms, and only two -- both share ``scale`` and ``baseline`` and
+    differ only in where the donor baseline is placed:
+
+    ``transform_han``   Hangul and the ideographic marks in
+                        :data:`HAN_ANCHOR_RANGES`; Hangul's median bottom lands
+                        on the Han ideograph bottom.
+    ``transform_latin`` everything else; the donor's Latin baseline lands on
+                        zhuque's own Latin baseline, so letters, digits and
+                        Western punctuation keep zhuque's vertical position.
+
+    The parameters are the ones described by :class:`DonorTransform`; the raw
+    glyph-space translation is ``offset - scale * baseline`` per anchor.
 
     The x and y axes share one factor so Gowun's own aspect ratio survives;
     advance widths (and left side bearings, set to ``xMin``) follow the same
-    factor. Scale and shift are recomputed from the source fonts at build time
-    instead of hardcoded.
+    factor. Scale and both offsets are recomputed from the source fonts at build
+    time instead of hardcoded.
     """
     base = TTFont(str(base_path), lazy=True)
     donor = TTFont(str(donor_path), lazy=True)
     try:
-        scale, dy, han_body, hangul_body = _donor_scale(base, donor)
+        params = _donor_params(base, donor)
+        scale = params.scale
+        transform_han = Transform(scale, 0, 0, scale, 0, params.dy_hangul)
+        transform_latin = Transform(scale, 0, 0, scale, 0, params.dy_latin)
         donor_set = donor.getGlyphSet()
         donor_cmap = donor.getBestCmap()
         glyf = font["glyf"]
         hmtx = font["hmtx"]
         merged_cmap = font.getBestCmap()
 
-        def redraw(codepoints: list[int]) -> int:
+        def redraw(codepoints: list[int], transform: Transform) -> int:
             drawn = 0
             claimed: dict[str, str] = {}
             for cp in codepoints:
@@ -525,9 +726,7 @@ def apply_donor_transform(
                     final_name = _clone_glyph_for_codepoint(
                         font, cp, final_name, donor_name
                     )
-                glyph = _flat_glyph(
-                    donor_set, donor_name, Transform(scale, 0, 0, scale, 0, dy)
-                )
+                glyph = _flat_glyph(donor_set, donor_name, transform)
                 glyph.recalcBounds(glyf)
                 glyf.glyphs[final_name] = glyph
                 advance, _lsb = donor["hmtx"][donor_name]
@@ -536,27 +735,349 @@ def apply_donor_transform(
             return drawn
 
         hangul_done = redraw(
-            [cp for cp in donor_cmap if is_hangul_codepoint(cp)]
+            [cp for cp in donor_cmap if is_hangul_codepoint(cp)], transform_han
         )
-        adopted_done = redraw(adopted_codepoints)
+        adopted_han = [cp for cp in adopted_codepoints if uses_han_anchor(cp)]
+        adopted_latin = [cp for cp in adopted_codepoints if not uses_han_anchor(cp)]
+        adopted_han_done = redraw(adopted_han, transform_han)
+        adopted_latin_done = redraw(adopted_latin, transform_latin)
 
         logger.info(
-            "供体缩放 %.4f、整组下移 %.1f（韩文体高比 %.2f，底边对齐；汉字体高 %.0f / 韩文体高 %.0f）",
-            scale,
-            dy,
+            "供体参数 s=%.6f  b=%.1f；汉字锚点 d_han=%.3f（dy=%.3f，韩文体高比 %.2f）；"
+            "拉丁锚点 d_lat=%.3f（dy=%.3f，= zhuque 拉丁基线）",
+            params.scale,
+            params.baseline,
+            params.offset_hangul,
+            params.dy_hangul,
             HANGUL_BODY_RATIO,
-            han_body,
-            hangul_body,
+            params.offset_latin,
+            params.dy_latin,
         )
         logger.info(
-            "按同一变换重绘：韩文 %d、西文/数字/标点/符号 %d（字宽 = Gowun advance × %.4f）",
+            "汉字体高 %.0f / 韩文体高 %.0f；重绘：韩文 %d、汉字锚点标点符号 %d、"
+            "拉丁锚点西文数字标点符号 %d（字宽 = Gowun advance × %.4f）",
+            params.han_body,
+            params.hangul_body,
             hangul_done,
-            adopted_done,
+            adopted_han_done,
+            adopted_latin_done,
             scale,
         )
+        _verify_anchor(font, params, logger)
     finally:
         base.close()
         donor.close()
+
+
+def _outline_bounds(glyph_set, name: str) -> tuple[int, int, int, int] | None:
+    """Return the rounded ``(xMin, yMin, xMax, yMax)`` of one outline."""
+    pen = BoundsPen(glyph_set)
+    glyph_set[name].draw(pen)
+    if pen.bounds is None:
+        return None
+    return tuple(int(round(value)) for value in pen.bounds)
+
+
+class ChillKaiAnchor(NamedTuple):
+    """ChillKai 一组码位的落地参数：一个缩放、一个竖向位移、是否水平居中。"""
+
+    scale: float
+    dy: float
+    center: bool
+    note: str
+
+
+def _chillkai_anchors(
+    font: TTFont, source: TTFont, taken: set[int]
+) -> tuple[ChillKaiAnchor, ChillKaiAnchor, ChillKaiAnchor]:
+    """Derive all three anchors from references the merged font already has.
+
+    ``⒈–⒛`` are lining "数字 + 句点" pairs, so they are matched to the merged
+    digits (same height, same bottom). ``⓵–⓾`` are digits inside a circle, so
+    they are matched to the merged ① (same outer diameter, same centre height).
+    ``U+2200–U+22FF`` gaps are matched to the math operators the merged font
+    already carries: same median ink height, same median ink bottom. Nothing is
+    hardcoded: every factor is measured at build time.
+    """
+    merged_cmap = font.getBestCmap()
+    merged_set = font.getGlyphSet()
+    chill_cmap = source.getBestCmap()
+    chill_set = source.getGlyphSet()
+
+    def bounds(cmap, glyph_set, cp: int, side: str) -> tuple[int, int, int, int]:
+        name = cmap.get(cp)
+        if name is None:
+            raise RuntimeError(f"{side}缺参照码位 U+{cp:04X}，无法确定 ChillKai 落地参数")
+        found = _outline_bounds(glyph_set, name)
+        if found is None:
+            raise RuntimeError(f"{side} U+{cp:04X} 是空字形，不能当参照")
+        return found
+
+    period = bounds(chill_cmap, chill_set, 0x2488, "ChillKai ")  # ⒈
+    digit = bounds(merged_cmap, merged_set, 0x0031, "成品")  # 1
+    scale_period = (digit[3] - digit[1]) / (period[3] - period[1])
+    dy_period = digit[1] - period[1] * scale_period
+
+    circle = bounds(chill_cmap, chill_set, 0x24F5, "ChillKai ")  # ⓵
+    ring = bounds(merged_cmap, merged_set, 0x2460, "成品")  # ①
+    scale_circle = (ring[3] - ring[1]) / (circle[3] - circle[1])
+    dy_circle = (ring[1] + ring[3]) / 2 - (circle[1] + circle[3]) / 2 * scale_circle
+
+    lo, hi = CHILLKAI_MATH_RANGE
+    have_top, have_bottom = _body_median(font, lambda cp: lo <= cp <= hi)
+    new_top, new_bottom = _body_median(source, lambda cp: cp in taken)
+    scale_math = (have_top - have_bottom) / (new_top - new_bottom)
+    dy_math = have_bottom - new_bottom * scale_math
+
+    return (
+        ChillKaiAnchor(scale_period, dy_period, True, "⒈–⒛：对齐成品数字的体高与底边"),
+        ChillKaiAnchor(scale_circle, dy_circle, True, "⓵–⓾：对齐成品 ① 的外径与圆心"),
+        ChillKaiAnchor(
+            scale_math,
+            dy_math,
+            True,
+            "数学运算符：对齐成品已有数学符号的体高中位数与底边中位数",
+        ),
+    )
+
+
+def apply_chillkai_numath(
+    font: TTFont, source_path: Path, logger: logging.Logger
+) -> list[int]:
+    """Fill the codepoints both zhuque and Gowun lack from ChillKai.
+
+    Two families only, and only where the merged font is still empty:
+
+    ``⓵–⓾`` / ``⒈–⒛``
+        circled and dated digits. Each group rides its own anchor (see
+        :func:`_chillkai_anchors`) so it lines up with the ① and the digits the
+        merged font already carries; the advance stays at ChillKai's 1 em and
+        the outline is centred in it.
+    ``U+2200–U+22FF`` gaps
+        math operators. One anchor for the whole group, measured against the
+        math operators the merged font already has (median ink height and
+        median ink bottom); the advance stays at ChillKai's own value, which is
+        full width for most of these glyphs.
+
+    Returns the codepoints that were appended.
+    """
+    source = TTFont(str(source_path), lazy=True)
+    try:
+        upem_source = source["head"].unitsPerEm
+        upem_merged = font["head"].unitsPerEm
+        if upem_source != upem_merged:
+            raise RuntimeError(
+                f"ChillKai upem {upem_source} 与成品 {upem_merged} 不同，追加前需先换算坐标"
+            )
+        chill_set = source.getGlyphSet()
+        chill_cmap = source.getBestCmap()
+        merged_cmap = font.getBestCmap()
+        order = font.getGlyphOrder()
+        taken = set(order)
+
+        gap_math = {
+            cp
+            for cp in range(CHILLKAI_MATH_RANGE[0], CHILLKAI_MATH_RANGE[1] + 1)
+            if cp not in merged_cmap and cp in chill_cmap
+        }
+        period_anchor, circle_anchor, math_anchor = _chillkai_anchors(
+            font, source, gap_math
+        )
+        jobs: list[tuple[int, ChillKaiAnchor, str]] = []
+        for lo, hi in CHILLKAI_DIGIT_RANGES:
+            anchor = period_anchor if (lo, hi) == CHILLKAI_DIGIT_RANGES[0] else circle_anchor
+            jobs.extend((cp, anchor, "digit") for cp in range(lo, hi + 1))
+        jobs.extend(
+            (cp, math_anchor, "math")
+            for cp in range(CHILLKAI_MATH_RANGE[0], CHILLKAI_MATH_RANGE[1] + 1)
+        )
+
+        added: list[int] = []
+        by_group = {"digit": 0, "math": 0}
+        for cp, anchor, group in jobs:
+            donor_name = chill_cmap.get(cp)
+            if donor_name is None or cp in merged_cmap:
+                continue
+            outline = _outline_bounds(chill_set, donor_name)
+            if outline is None:
+                continue
+            advance, _lsb = source["hmtx"][donor_name]
+            dx = (
+                advance / 2 - (outline[0] + outline[2]) / 2 * anchor.scale
+                if anchor.center
+                else 0.0
+            )
+            name = _append_chillkai_glyph(
+                font,
+                chill_set,
+                donor_name,
+                cp,
+                Transform(anchor.scale, 0, 0, anchor.scale, dx, anchor.dy),
+                advance,
+                order,
+                taken,
+            )
+            merged_cmap[cp] = name
+            added.append(cp)
+            by_group[group] += 1
+
+        font.setGlyphOrder(order)
+        logger.info(
+            "ChillKai：补入带圈带点数字 %d 个（⒈–⒛ s=%.4f dy=%.2f；⓵–⓾ s=%.4f dy=%.2f）、"
+            "数学运算符 %d 个（s=%.4f dy=%.2f，advance 照 ChillKai）",
+            by_group["digit"],
+            period_anchor.scale,
+            period_anchor.dy,
+            circle_anchor.scale,
+            circle_anchor.dy,
+            by_group["math"],
+            math_anchor.scale,
+            math_anchor.dy,
+        )
+        return added
+    finally:
+        source.close()
+
+
+def _append_outline(
+    font: TTFont,
+    glyph,
+    cp: int,
+    advance: int,
+    order: list[str],
+    taken: set[str],
+) -> str:
+    """Install a finished TTGlyph as a new glyph and point ``cp`` at it."""
+    glyf = font["glyf"]
+    hmtx = font["hmtx"]
+    glyph.recalcBounds(glyf)
+    name = f"uni{cp:04X}.chillkai"
+    suffix = 1
+    while name in taken:
+        suffix += 1
+        name = f"uni{cp:04X}.chillkai{suffix}"
+    taken.add(name)
+    order.append(name)
+    glyf.glyphs[name] = glyph
+    hmtx.metrics[name] = (advance, glyph.xMin)
+    for table in font["cmap"].tables:
+        table.cmap[cp] = name
+    return name
+
+
+def _append_chillkai_glyph(
+    font: TTFont,
+    chill_set,
+    donor_name: str,
+    cp: int,
+    transform: Transform,
+    advance: int,
+    order: list[str],
+    taken: set[str],
+) -> str:
+    """Draw one ChillKai outline into the merged font and point ``cp`` at it.
+
+    A fresh glyph name is used every time, so codepoints that shared a Gowun
+    glyph keep their own outline after the repoint.
+    """
+    glyph = _flat_glyph(chill_set, donor_name, transform)
+    return _append_outline(font, glyph, cp, advance, order, taken)
+
+
+def apply_chillkai_symtab(
+    font: TTFont, source_path: Path, logger: logging.Logger
+) -> list[int]:
+    """Replace the entire box-drawing block (U+2500–257F) with ChillKai's.
+
+    Gowun's boxes are 942 wide with a 942-tall cell, so they cannot tile on a
+    1 em grid: at 1 em advance a table shows a 58-unit gap between rows and
+    columns. ChillKai's boxes are already 1 em wide with a 1000-tall cell, so
+    the whole block is taken from ChillKai and relocated onto the font's own em
+    box. The relocation is a per-glyph lookup table, not one shared transform:
+
+    * **统一缩放 1.000** —— 128 个字共用一个放大率；细线格子 998×998（``┼``）
+      与粗线/双线 1000×1000（``╋`` / ``╬``）的两单位差交给下面的裁剪补平。
+      ``╼ ╾ ╽ ╿ ┍ ┎`` 这类字是从细、粗两根基笔拼出来的，出发点只有一个放大率，
+      拼出来的粗细过渡才在正中，不会一边多出半个单位；
+    * **带心对齐 500** —— 每条横带的 y 中心、每条竖带的 x 中心都落到格子正中。
+      粗细线要互相接住，对中心比对外框可靠：``━`` 的横带比粗线转角高 11.5，
+      靠自己的 dy 补回来，接起来才没有台阶；
+    * **统一裁剪 996** —— 对齐后墨迹最多外溢 2.0 单位（转角长臂、``╶ ╺`` 外端），
+      统一裁掉 ``[2, 998]`` 以外再等比放大回 1000，档位只有一个；
+    * **贴边外扩 10** —— 贴住 em 框四边的墨迹再外推 10 单位，相邻字互相压边，
+      避免严格对边时被渲染器各收半个像素而裂缝（只加长不加粗，中心不动）；
+    * **笔画截面归一** —— 源里细线有两套模数：纯细线 30.2/32.2，而粗细混线型的
+      细臂、``╴╵╶╷`` 半格按 40 模数画（横 41.2、竖 40.2）。不归一的话 ``─┞─``
+      那一格的横线会比左右两格厚 11 单位，就是肉眼可见的转角台阶。
+      ``symtab._normalize()`` 把这些细臂削回细线模数、双条对齐到位，削量关于带心
+      对称，所以削完仍对 350 / 500；``═`` 另行重画成标准双线截面。
+
+    逐字的 ``(sx, sy, dx, dy)``、裁剪挡位、以及 ``╴`` 等坏字形/混线型半臂的拼法
+    全在 :mod:`symtab` 里，是量好的定值；这里只查表，不再拟合。个别字确有例外时
+    走 ``symtab.SCALE_OVERRIDES``，不改主表。
+
+    Unlike :func:`apply_chillkai_numath`, this *replaces* what is there: box
+    drawing must come from one design or the lines will not join.
+
+    Returns the codepoints installed.
+    """
+    try:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:  # 直接跑脚本时 sys.path[0] 已含它，导入时补上
+            sys.path.insert(0, here)
+        import symtab
+    except ImportError as exc:  # skia-pathops 只在开这个开关时才需要
+        raise RuntimeError(
+            "ChillKai 制表符落位需要 skia-pathops（pip install skia-pathops）"
+        ) from exc
+
+    source = TTFont(str(source_path), lazy=True)
+    try:
+        upem_source = source["head"].unitsPerEm
+        upem = font["head"].unitsPerEm
+        if upem_source != upem:
+            raise RuntimeError(
+                f"ChillKai upem {upem_source} 与成品 {upem} 不同，追加前需先换算坐标"
+            )
+        if upem != symtab.CELL:
+            raise RuntimeError(
+                f"symtab 的落位表按 {symtab.CELL} em 量得，成品是 {upem} em，需重算"
+            )
+        chill_set = source.getGlyphSet()
+        chill_cmap = source.getBestCmap()
+        merged_cmap = font.getBestCmap()
+        order = font.getGlyphOrder()
+        taken = set(order)
+
+        installed: list[int] = []
+        replaced = 0
+        for cp in range(CHILLKAI_SYMTAB_RANGE[0], CHILLKAI_SYMTAB_RANGE[1] + 1):
+            if cp not in chill_cmap:
+                continue
+            if cp in merged_cmap:
+                replaced += 1
+            glyph = symtab.build_glyph(chill_set, chill_cmap, cp)
+            if glyph is None:
+                logger.warning("ChillKai U+%04X 落位后为空，跳过", cp)
+                continue
+            _append_outline(font, glyph, cp, upem, order, taken)
+            merged_cmap[cp] = f"uni{cp:04X}.chillkai"
+            installed.append(cp)
+
+        font.setGlyphOrder(order)
+        logger.info(
+            "ChillKai 制表符：整区替换 %d 个（其中顶掉 Gowun %d 个）；%s，"
+            "格子落在 %d…%d（1 em），advance 强制 %d",
+            len(installed),
+            replaced,
+            symtab.describe(),
+            font["OS/2"].sTypoDescender,
+            font["OS/2"].sTypoAscender,
+            upem,
+        )
+        return installed
+    finally:
+        source.close()
 
 
 def _collect_donor_codepoints(
@@ -652,16 +1173,20 @@ def _prepare_donor_part(
 
 
 def set_metadata(
-    font: TTFont, version_text: str, revision: float, include_simonetta: bool = False
+    font: TTFont,
+    version_text: str,
+    revision: float,
+    include_simonetta: bool = False,
+    include_chillkai: bool = False,
 ) -> None:
     family = "FulinSemiFang"
     style = STYLE
-    copyright_text = COPYRIGHT
+    prefixes: list[str] = []
     if include_simonetta:
-        copyright_text = COPYRIGHT.replace(
-            "Copyright 2021 The Gowun Batang Project Authors.",
-            f"{SIMONETTA_COPYRIGHT} Copyright 2021 The Gowun Batang Project Authors.",
-        )
+        prefixes.append(SIMONETTA_COPYRIGHT)
+    if include_chillkai:
+        prefixes.append(CHILLKAI_COPYRIGHT)
+    copyright_text = " ".join([*prefixes, COPYRIGHT])
     names = {
         0: copyright_text,
         1: family,
@@ -697,12 +1222,15 @@ def _finalize_merged(
     base_path: Path | None = None,
     adopted_codepoints: list[int] | None = None,
     outline_donor: Path | None = None,
+    chillkai_source: Path | None = None,
+    symtab_source: Path | None = None,
 ):
     """Build the transform callable passed to ``append_ttf``.
 
     Runs the shared Gowun scale for every adopted glyph, optional Simonetta
-    digits, feature neutralisation, Latin OS/2 metrics, missing-codepoint
-    verification and writes font metadata before save.
+    digits, the optional ChillKai digit/math fill, feature neutralisation,
+    Latin OS/2 metrics, missing-codepoint verification and writes font
+    metadata before save.
 
     ``outline_donor`` is the *full* Gowun Batang file: codepoints the base
     already carries are never extracted into the donor subset, so their
@@ -716,6 +1244,12 @@ def _finalize_merged(
         if digit_source is not None:
             # 可选旧方案：显式给出 --simonetta 时，Simonetta 数字覆盖 Gowun 数字。
             replace_simonetta_digits(font, digit_source, logger)
+        if chillkai_source is not None:
+            # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字与数学运算符。
+            apply_chillkai_numath(font, chillkai_source, logger)
+        if symtab_source is not None:
+            # 第三来源：制表符整区换成 ChillKai 并按 em 重定位，才可能不断线。
+            apply_chillkai_symtab(font, symtab_source, logger)
         merged_cmap = font.getBestCmap()
         adopted_names = {merged_cmap[cp] for cp in adopted if cp in merged_cmap}
         prune_foreign_substitutions(font, adopted_names, logger)
@@ -732,7 +1266,13 @@ def _finalize_merged(
                 f"missing {len(missing_adopted)} adopted mappings after merge; "
                 f"first missing: U+{missing_adopted[0]:04X}"
             )
-        set_metadata(font, version_text, revision, digit_source is not None)
+        set_metadata(
+            font,
+            version_text,
+            revision,
+            digit_source is not None,
+            chillkai_source is not None or symtab_source is not None,
+        )
         logger.info(
             "%s 合并后校验通过：%d 个抽取码位、%d 个采纳码位",
             STYLE,
@@ -802,7 +1342,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--base",
         type=Path,
-        help="prebuilt Zhuque TTF; when given, FontCompiler is skipped",
+        help=(
+            "prebuilt Zhuque TTF（直接给成品字形，跳过 FontCompiler 源码编译）；"
+            "与 --regular 一起给即可整条链路走 TTF 直抽，用于快速试参数"
+        ),
     )
     parser.add_argument(
         "--gowun-source",
@@ -822,8 +1365,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--regular",
         type=Path,
         help=(
-            "prebuilt GowunBatang-Regular.ttf; when given, source compilation is "
-            "skipped (fallback for offline comparison only)"
+            "prebuilt GowunBatang-Regular.ttf（直接当 donor，跳过源码编译）；"
+            "与 --base 一起给即可整条链路走 TTF 直抽"
         ),
     )
     parser.add_argument(
@@ -835,6 +1378,31 @@ def build_parser() -> argparse.ArgumentParser:
             "optional Simonetta Regular source (.ttf or split .ttx); bare flag uses the "
             "bundled ttx. When given, its digits override Gowun's U+0030–U+0039 "
             "(legacy scheme, off by default)"
+        ),
+    )
+    parser.add_argument(
+        "--chillkai-gentium-numath",
+        dest="chillkai_numath",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_CHILLKAI,
+        help=(
+            "从 ChillKai 补 zhuque 与 Gowun 都缺的两类码位，合并在同一个开关里："
+            "带圈带点数字 ⓵–⓾（U+24F5–24FE）、⒈–⒛（U+2488–249B），"
+            "以及数学运算符区 U+2200–U+22FF 的缺口。裸开关用仓库内 ChillKai.ttf，"
+            "也可显式给路径（legacy Simonetta 方案之外的第三来源）"
+        ),
+    )
+    parser.add_argument(
+        "--chillkai-gentium-symtab",
+        dest="chillkai_symtab",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_CHILLKAI,
+        help=(
+            "制表符区 U+2500–257F 整区改用 ChillKai（不使用 Gowun 的制表符）："
+            "格子按 em 重定位、advance 强制 1000，使相邻格不断线。"
+            "裸开关用仓库内 ChillKai.ttf，也可显式给路径"
         ),
     )
     parser.add_argument(
@@ -892,6 +1460,17 @@ def main(argv: list[str] | None = None) -> int:
             logger,
         )
 
+    logger.info(
+        "模式：%s（基底 %s / 供体 %s）",
+        "TTF 直抽、不走源码编译"
+        if args.base is not None and args.regular is not None
+        else "源码编译"
+        if args.base is None and args.regular is None
+        else "混合：一侧用既有 TTF、一侧编译源码",
+        base_path.name,
+        donor_ttf.name,
+    )
+
     if str(SRC_DIR) not in sys.path:
         sys.path.insert(0, str(SRC_DIR))
     from FontCompiler.merge import append_ttf  # noqa: PLC0415
@@ -904,6 +1483,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     if simonetta_ttf is None:
         logger.info("数字取 Gowun（未指定 --simonetta，Simonetta 旧方案不启用）")
+    chillkai_ttf = None
+    if args.chillkai_numath is not None:
+        chillkai_ttf = args.chillkai_numath.resolve()
+        if not chillkai_ttf.is_file():
+            raise FileNotFoundError(f"ChillKai TTF not found: {chillkai_ttf}")
+        logger.info("启用 ChillKai 补字（带圈带点数字 + 数学运算符缺口）：%s", chillkai_ttf)
+    symtab_ttf = None
+    if args.chillkai_symtab is not None:
+        symtab_ttf = args.chillkai_symtab.resolve()
+        if not symtab_ttf.is_file():
+            raise FileNotFoundError(f"ChillKai TTF not found: {symtab_ttf}")
+        logger.info("启用 ChillKai 制表符（整区替换 U+2500–257F）：%s", symtab_ttf)
 
     donor_part, codepoints, adopted = _prepare_donor_part(
         donor_ttf, base_path, work_root, args.batch_size, logger
@@ -930,6 +1521,8 @@ def main(argv: list[str] | None = None) -> int:
             base_path,
             adopted,
             donor_ttf,
+            chillkai_ttf,
+            symtab_ttf,
         ),
         logger=logger,
     )

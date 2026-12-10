@@ -26,6 +26,7 @@ on:
       - 'external/Alegreya/**'
       - 'external/fontmake'
       - 'external/glyphsLib'
+      - 'external/Chillkai-release/**'
   pull_request:
     paths:
       - 'src/FulinSemiFang/**'
@@ -40,6 +41,7 @@ on:
       - 'external/Alegreya/**'
       - 'external/fontmake'
       - 'external/glyphsLib'
+      - 'external/Chillkai-release/**'
   workflow_dispatch:
 
 concurrency:
@@ -97,6 +99,11 @@ jobs:
           test -f external/Gowun-Batang/OFL.txt
           test ! -e external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
           test -f external/Alegreya/OFL.txt
+          # ChillKai 2.000 发布版是随仓库提交的普通文件（不是子模块），默认
+          # checkout 就带下来了；这里只断言它确实在位、且大小对得上，防止
+          # 压缩包或 LFS 指针被误提交后构建静默改用别处来源。
+          test -f external/Chillkai-release/ChillKai/ChillKai.ttf
+          test "$(wc -c < external/Chillkai-release/ChillKai/ChillKai.ttf)" -gt 30000000
 
       - name: Verify upstream patches are applied
         shell: bash
@@ -120,14 +127,46 @@ jobs:
       - name: Build FulinSemiFang
         shell: bash
         run: |
-          # 每次都从源码重编：zhuque 编基底，Gowun 从 zip 解出的 .glyphs
-          # 编 Regular 实例作为 donor（不传 --regular、不取上游成品）
+          # 两侧都从源码编：zhuque 的 .glyphspackage 编基底，Gowun 的 zip 解压成
+          # .glyphs 后只编 Regular 实例当 donor。参数全部显式给出，不传 --base /
+          # --regular，即整条链路不碰任何成品 TTF 抽取；产物建好之后才做
+          # extract + append 的成品合并（那是本构建的正常下半场，不是取成品）。
           python src/FulinSemiFang/build.py \
             --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
             --gowun-source external/Gowun-Batang/sources/GowunBatang.zip \
             --gowun-instance Regular \
+            --chillkai-gentium-numath external/Chillkai-release/ChillKai/ChillKai.ttf \
+            --chillkai-gentium-symtab external/Chillkai-release/ChillKai/ChillKai.ttf \
+            --work-root build \
+            --batch-size 500 \
             --output-dir dist \
-            --version "${{ steps.version.outputs.value }}"
+            --version "${{ steps.version.outputs.value }}" \
+            --log-file build/ci-build.log
+
+      # 证明这次真的是「源码编译」而不是任何 TTF 直抽：
+      # zip 解压出的 .glyphs 在、donor 是它编出来的、日志里走的是流式单文件加载。
+      - name: Assert the product really came from source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f build/inputs/GowunBatang.glyphs
+          test -f build/inputs/GowunBatang-Regular.ttf
+          test -f build/inputs/ZhuqueFangsong.ttf
+          grep -q "从源码编译 Gowun Regular 实例" build/ci-build.log
+          grep -q "单文件，逐字节区间" build/ci-build.log
+          if grep -q "使用既有 Gowun 成品\|Using prebuilt base" build/ci-build.log; then
+            echo "构建走了成品 TTF 回退，source-only 门禁失败" >&2
+            exit 1
+          fi
+
+      # 构建日志随产物一起留档：单文件流式加载的峰值与阶段耗时都在里面
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FulinSemiFang-build-log
+          path: build/ci-build.log
+          if-no-files-found: warn
 
       # 采纳门禁：Gowun 的每一个非韩文字形（西文、数字、西文标点、全角标点）
       # 都必须已在成品里，且轮廓按韩文那套换算（scale、dy、字宽 × scale）重绘，
@@ -136,11 +175,10 @@ jobs:
       - name: Verify Latin, digits and symbols come from Gowun
         shell: bash
         run: |
-          # donor 必须是本次从源码编出来的那份，不能是上游成品
-          test -f build/inputs/GowunBatang-Regular.ttf || {
-            echo "缺少源码编译产物 build/inputs/GowunBatang-Regular.ttf" >&2
-            exit 1
-          }
+          # donor / 基底都必须是本次从源码编出来的那两份，不能是任何成品
+          for f in build/inputs/ZhuqueFangsong.ttf build/inputs/GowunBatang-Regular.ttf; do
+            test -f "$f" || { echo "缺少源码编译产物 $f" >&2; exit 1; }
+          done
           python - <<'PY'
           import importlib.util
           from pathlib import Path
@@ -152,18 +190,33 @@ jobs:
 
           font = TTFont("dist/FulinSemiFang-Regular.ttf")
           base = TTFont("build/inputs/ZhuqueFangsong.ttf", lazy=True)
-          donor_path = Path("build/inputs/GowunBatang-Regular.ttf")
-          donor = TTFont(donor_path, lazy=True)
+          donor = TTFont("build/inputs/GowunBatang-Regular.ttf", lazy=True)
 
-          scale, _dy, _han, _ko = sf._donor_scale(base, donor)
+          # 缩放与两个锚点的落点都从源字体重算，上游更新后门禁仍然成立
+          params = sf._donor_params(base, donor)
+          scale = params.scale
           cmap = font.getBestCmap()
           donor_cmap = donor.getBestCmap()
           glyf, hmtx = font["glyf"], font["hmtx"]
 
-          adopted = sorted(cp for cp in donor_cmap if sf.is_donor_glyph(cp))
+          # 制表符整区已由 --chillkai-gentium-symtab 换成 ChillKai 并按 em 框重定位，
+          # 不再走 Gowun 那套换算，因此从「必须来自 Gowun」的集合里剔除，另设 1 em 门禁。
+          symtab_lo, symtab_hi = sf.CHILLKAI_SYMTAB_RANGE
+          adopted = sorted(
+              cp
+              for cp in donor_cmap
+              if sf.is_donor_glyph(cp) and not (symtab_lo <= cp <= symtab_hi)
+          )
           missing = [cp for cp in adopted if cp not in cmap]
           if missing:
               raise SystemExit(f"{len(missing)} 个采纳码位缺失，首个 U+{missing[0]:04X}")
+
+          symtab = [cp for cp in range(symtab_lo, symtab_hi + 1) if cp in cmap]
+          bad_symtab = [f"U+{cp:04X}" for cp in symtab if hmtx[cmap[cp]][0] != 1000]
+          if bad_symtab:
+              raise SystemExit(f"制表符必须 1 em，字宽不对：{bad_symtab[:5]}")
+          if len(symtab) != symtab_hi - symtab_lo + 1:
+              raise SystemExit(f"制表符只装进 {len(symtab)} 个，应为 128")
 
           names = set()
           for cp in adopted:
@@ -174,8 +227,12 @@ jobs:
               if advance != expected:
                   raise SystemExit(f"U+{cp:04X} 字宽 {advance} ≠ Gowun×{scale:.4f}（{expected}）")
               glyph = glyf[name]
-              if glyph.isComposite():
-                  glyph.recalcBounds(glyf)
+              if glyph.numberOfContours == 0 and not glyph.isComposite():
+                  # 空白类字形（space、U+2002–U+200A 等）没有 bbox，lsb 必须为 0
+                  if hmtx[name][1] != 0:
+                      raise SystemExit(f"U+{cp:04X} 空字形 lsb {hmtx[name][1]} ≠ 0")
+                  continue
+              glyph.recalcBounds(glyf)
               if hmtx[name][1] != glyph.xMin:
                   raise SystemExit(f"U+{cp:04X} lsb ≠ xMin")
               program = getattr(glyph, "program", None)
@@ -184,6 +241,19 @@ jobs:
 
           if hmtx[cmap[0x3000]][0] != 1000:
               raise SystemExit("U+3000 必须保持 1 em")
+
+          # 韩文走汉字锚点：韩文底必须落在汉字底上
+          han_top, han_min = sf._body_median(font, lambda cp: 0x4E00 <= cp <= 0x9FFF)
+          ko_top, ko_min = sf._body_median(font, lambda cp: 0xAC00 <= cp <= 0xD7A3)
+          if abs(ko_min - han_min) > 1:
+              raise SystemExit(f"韩文底 {ko_min:.0f} 未落在汉字底 {han_min:.0f}（±1）")
+
+          # 西文/数字/西文标点走拉丁锚点：基线必须落到 zhuque 自己的拉丁基线
+          landing = sf._latin_baseline(font, "merged")
+          if abs(landing - params.offset_latin) > 1:
+              raise SystemExit(
+                  f"拉丁基线落在 {landing:.0f}，应为 zhuque 的 {params.offset_latin:.0f}（±1）"
+              )
 
           lookups = font["GSUB"].table.LookupList.Lookup
           foreign = []
@@ -213,7 +283,8 @@ jobs:
               handle.close()
           print(
               f"采纳门禁通过：{len(adopted)} 个 Gowun 非韩文字形，"
-              f"字宽 = Gowun × {scale:.4f}，无跨设计替换"
+              f"字宽 = Gowun × {scale:.4f}；韩文底=汉字底（{ko_min:.0f}），"
+              f"拉丁基线={landing:.0f}（zhuque {params.offset_latin:.0f}），无跨设计替换"
           )
           PY
 
