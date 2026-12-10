@@ -180,9 +180,9 @@ jobs:
             - README.md（署名与来源声明）
             - ARPHIC_PUBLIC_LICENSE_1999.TXT（ARPHIC PUBLIC LICENSE 1999 原文）
 
-          三个混合面统一以 TW-Kai（CNS 11643 标准字形，依 OGDL 1.0 提供）为基底，
-          仅「及 / 充 / 关」三字改取 AR PL UKai 对应地区面的轮廓（依 ARPL 1999 提供，
-          已做等比例缩放 + 平移变换，外框统一对齐 TW-Kai hhea）。
+          三个混合面以 AR PL UKai（ARPL 1999）为基底，默认码位取 UKai 对应地区面轮廓；
+          `donor.conf` 列出的特殊调整字改取 TW-Kai（CNS 11643 标准字形，依 OGDL 1.0 提供）轮廓，
+          经等比例缩放 + 平移对齐到 UKai 字面框，外框与行高以 UKai 为准。
           本字体包以 ARPHIC PUBLIC LICENSE 1999 发布。
           EOF
 

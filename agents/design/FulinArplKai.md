@@ -34,7 +34,7 @@
 | 角色 | 来源 | 职责 |
 | --- | --- | --- |
 | 基底（base） | AR PL UKai CN / HK / TW（`ukai.ttc` 面 0–2） | 决定整池的字面尺度、字身高度、基线与外框度量；混合面的主体轮廓 |
-| Donor | TW-Kai（`TW-Kai.ttf`，必要时含 Ext-B / Ext-G / Plus） | ① 补充 UKai 未覆盖的码位；② 按配置替换指定码位的基底轮廓 |
+| Donor | TW-Kai（`TW-Kai.ttf`） | ① 补充 UKai 未覆盖的码位；② 按配置替换指定码位的基底轮廓。扩展平面字形（Ext-B / Ext-G）另立独立 Ext 面；Plus 暂未接入 |
 
 混合面的定位：
 
@@ -58,9 +58,9 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `ukai.ttc`（4 面） | 基底 | AR PL UKai CN / HK / TW / TW MBE | 每面 26,772 | 23,873 / 26,444 / 24,133 / 24,090 | 1024 | BMP |
 | `TW-Kai.ttf` | Donor | TW-Kai | 39,211 | 39,206 | 1024 | BMP |
-| `TW-Kai-Ext-B.ttf` | Donor（可选） | TW-Kai-Ext-B | 49,153 | 49,152（平面 2 共 49,051） | 1024 | 2 |
-| `TW-Kai-Ext-G.ttf` | Donor（可选） | TW-Kai-Ext-G | 2,120 | 2,117（平面 3 共 2,016） | 1024 | 3 |
-| `TW-Kai-Plus.ttf` | Donor（可选） | TW-Kai-Plus | 21,621 | 21,618（平面 15 共 21,517） | 1024 | PUA-B |
+| `TW-Kai-Ext-B.ttf` | Ext 独立面 | TW-Kai-Ext-B | 49,153 | 49,152（平面 2 共 49,051） | 1024 | 2 |
+| `TW-Kai-Ext-G.ttf` | Ext 独立面 | TW-Kai-Ext-G | 2,120 | 2,117（平面 3 共 2,016） | 1024 | 3 |
+| `TW-Kai-Plus.ttf` | 暂未接入 | TW-Kai-Plus | 21,621 | 21,618（平面 15 共 21,517） | 1024 | PUA-B |
 
 四个 CNS 文件的 `fsType` 均为 0，`OS/2` 版本 3–4，vendor 为 `CMEX`，都带 `vhea`/`vmtx`；`TW-Kai.ttf` 另带 `GSUB`/`GPOS`/`GDEF`。UKai 四面带 `GSUB`/`GPOS`/`GDEF`/`VORG`/`vhea`/`vmtx`。
 
@@ -94,20 +94,18 @@ GitHub 的实际路由是 `releases`（复数），links 文件写的也是 `rel
 
 ### CI 下载
 
-workflow 调用 `python src/FulinArplKai/fetch_assets.py --links src/FulinArplKai/fonts-cns11643-links.txt --dest build/downloads/cns11643 --only Fonts_Kai.zip`。
+workflow 调用 `python src/FulinArplKai/fetch_assets.py --only Fonts_Kai.zip --dest tmp/cns11643/extract`（`PYTHONPATH=src`）。
 
 - `--only` 命中即下载，未命中的行打印 `skip`，不算失败。
-- 下载后三道校验，任一失败即退出：体积 > 1 MB 且 `zipfile` 能读出目录（排除 HTML 错误页与截断）；若同 tag 下取得到 `SHA256SUMS.txt`（`font-cns11643.yml` 发布时生成）则按其校验，取不到只告警；断言包内 `TW-Kai.ttf`、`TW-Kai-Plus.ttf`、`TW-Kai-Ext-B.ttf`、`TW-Kai-Ext-G.ttf` 齐全。
-- **不进 git**：下载目标固定在 `build/downloads/`，`build/` 已在 `.gitignore`。
-- **缓存**：`actions/cache` 以 `cns11643-<tag>` 为 key 缓存该目录，tag 从 links 文件里解析，不手写。
+- 下载后断言 `TW-Kai.ttf` 与 `ukai.ttc` 就位；UKai 压缩包从 `external/CJKUnifontsArphic/fonts-arphic-ukai.zip` 直接解压到同一 `extract/` 目录，不改 `external/`。
+- **不进 git**：下载与解压目标固定在 `tmp/cns11643/`，`tmp/` 已在 `.gitignore`。
+- 链接清单在 `fonts-cns11643-links.txt`，由 `links.py` 在 CI 环境按 `GITHUB_REPOSITORY` 解析为完整 URL，不写死 owner。
 
 ### 本地路径
 
-- 工作目录固定为 `tmp/cns11643/`，现有 `Fonts_Kai.zip`（57,346,623 B）、`Fonts_Sung.zip`（61,919,444 B）与 `extract/`（已解压的四个 TW 楷/宋 TTF 与 `ukai.ttc`）。
-- 目录名统一为 `cns11643`，构建脚本只认这一个名字。
-- 输入定位顺序，全部可用 `--cns-dir` 覆盖：`--cns-dir` → `tmp/cns11643` → `build/downloads/cns11643`。
-- UKai 侧直接读 `external/CJKUnifontsArphic/fonts-arphic-ukai.zip` 内的 `ukai.ttc`，解到 `build/work/FulinArplKai/inputs/`，不改 `external/`。
-- 解压与试跑一律落在 `tmp/` 或 `build/` 内，不往 git 工作区放中间文件。
+- 解压输入固定在 `tmp/cns11643/extract/`：`TW-Kai.ttf`、`TW-Kai-Ext-B.ttf`、`TW-Kai-Ext-G.ttf`、`TW-Kai-Plus.ttf` 与 `ukai.ttc`；构建脚本只认这一个目录，可用 `--tw-kai` / `--ukai` / `--ext-b` / `--ext-g` 分别覆盖。
+- UKai 压缩包在 `external/CJKUnifontsArphic/fonts-arphic-ukai.zip`，由 `fetch_assets.py` 解压到 `extract/`，不改 `external/`。
+- 中间产物（池 TTF、校验报告）与成品 TTC 一律落在 `tmp/arplkai/`（`--output-dir`，默认 `tmp/arplkai/dist`），不往 git 工作区放中间文件。
 
 ## 实测基线
 
@@ -216,17 +214,17 @@ dy = B.center_y − s0 · A.center_y     # 高度中心对齐
 
 面顺序固定为 SC-CN、TC-HK、TC-TW；第 0 面决定老应用打开文件时看到什么。
 
-### 可选扩展面（默认关闭）
+### 可选扩展面（Ext 独立面）
 
-`--planes extb,extg,plus` 追加 donor 扩展平面字形，默认关闭：
+除三个混合面外，可把 Ext-B 与 Ext-G 合并为一个独立 `Ext` 面追加到 TTC 末尾；`--no-ext` 跳过该面（只出三个混合面）。`TW-Kai-Plus`（PUA-B）当前未接入构建。
 
 | 家族名 | 来源 | 字形数 | cmap | 平面 |
 | --- | --- | --- | --- | --- |
 | `TW-Kai-Ext-B` | `TW-Kai-Ext-B.ttf` | 49,153 | 49,152 | 2 |
 | `TW-Kai-Ext-G` | `TW-Kai-Ext-G.ttf` | 2,120 | 2,117 | 3 |
-| `TW-Kai-Plus` | `TW-Kai-Plus.ttf` | 21,621 | 21,618 | 15（PUA-B） |
+| `TW-Kai-Plus` | `TW-Kai-Plus.ttf` | 21,621 | 21,618 | 15（PUA-B，未接入） |
 
-默认关闭的理由：三者覆盖扩展平面与私用区，正常文本几乎用不到，却带来明显体积；需要时再开。
+扩展平面 donor 暂不入 BMP 混合池；Ext 面覆盖扩展平面与私用区，正常文本几乎用不到，需要时再开。
 
 ### 单面上限
 
@@ -260,13 +258,13 @@ donor.conf
 
 一个 glyf 池 + 三张 cmap，打成一个 TTC：
 
-- 池 = 选定 UKai 地区面的全部字形（顺序原样保留，加基底后缀）+ donor 追加的补充/替换字形（追加在末尾，GID 接续）+ 基底调校副本。
+- 池 = UKai 第 0 面全量轮廓（顺序原样保留，加基底后缀 `.ukai`）+ donor 追加的补充/替换字形（追加在末尾，GID 接续）+ 基底调校副本；各面地区差异只在 cmap 层按对应 UKai 面选择。
 - 三面共用这份池，只差 `cmap` 与 `name`，体积只比单面 UKai 多出追加字形的轮廓。
 - 去重按轮廓指纹（`glyph.compile` 的 SHA-1）：同一 donor 轮廓被三面重复取用时只保留一份；指纹相同但逐字参数不同时告警并沿用首份。
 
 ### 池与面的实测事实
 
-- UKai 四面共用同一份 `glyf`，基底地区选择在 cmap 层完成；三面当前从对应 UKai 面取基底轮廓，地区差异由 UKai 自身变体名（`.C` / `.JKH` / `.TV`）承载。
+- UKai 四面共用同一份 `glyf`，基底地区选择在 cmap 层完成；三面分别按对应 UKai 面的 cmap 选基底字形，地区差异由 UKai 自身变体名（`.C` / `.JKH` / `.TV`）承载。
 - donor 取自 TW-Kai 单一份轮廓，三面共享追加副本。
 
 ## 构建流水线
@@ -277,14 +275,14 @@ donor.conf
 
 | 阶段 | 动作 | 产物 |
 | --- | --- | --- |
-| 准备 | 从 `Fonts_Kai.zip` 解出 TW-Kai 与扩展字体、从 `fonts-arphic-ukai.zip` 解出 `ukai.ttc`，落到 `build/work/FulinArplKai/inputs/`；按 mtime 判缓存 | 输入就位 |
+| 准备 | `fetch_assets.py` 从 `Fonts_Kai.zip` 解出 TW-Kai 与扩展字体、从 `fonts-arphic-ukai.zip` 解出 `ukai.ttc`，落到 `tmp/cns11643/extract/` | 输入就位 |
 | 读配置 | 读共用 `donor.conf`，得到补充/替换码位与逐字参数；未列出码位走 UKai 兜底 | 一份配置对象，三面共用 |
-| 基底进池 | 选定 UKai 面整体加基底后缀，同步 `glyf` / `hmtx` / `vmtx` / `cmap` / `post`；基底轮廓不改坐标 | 基底字体 |
-| Donor 入池 | 按配置从 `TW-Kai.ttf` 取字形，追加 donor 后缀；变换前先 `deepcopy` + `composite.expand`，按「对齐口径」做归一化与二次校准（scale / dx / dy），同步轮廓坐标、bbox 与 `hmtx` LSB 取整 | 追加 donor 字形 |
-| 基底调校 | `base` 角色码位以池内基底字形为源复制调校副本，叠逐字 `scale` / `dx` / `dy`（无全局变换） | 调校副本 |
+| 基底进池 | UKai 第 0 面整体加基底后缀，同步 `glyf` / `hmtx` / `vmtx` / `cmap` / `post`；基底轮廓不改坐标 | 基底字体 |
+| Donor 入池 | 按配置从 `TW-Kai.ttf` 取字形，追加 donor 后缀 `.twk`；变换前先 `deepcopy` + `composite.expand`，按「对齐口径」做归一化与二次校准（scale / dx / dy），同步轮廓坐标、bbox 与 `hmtx` LSB 取整 | 追加 donor 字形 |
+| 基底调校 | `base` 角色码位以池内基底字形为源，原地变换；参数不同时另开 `.ukai-tune` 调校副本，叠逐字 `scale` / `dx` / `dy`（无全局变换） | 调校副本 |
 | 去重 | 按轮廓指纹跨面复用池内副本；同指纹不同参数告警 | 去重后的池 |
 | 溢出检测与外框对齐 | 以 UKai `hhea.ascent=997` / `descent=−133` 为裁剪框，检查追加字形是否 `yMin < descent` 或 `yMax > ascent`；**有溢出** → `logger.warning` 只报告、不改任何表，等用户决定；**无溢出** → `_align_metrics()` 把 UKai 的 `hhea` / `vhea` / `OS/2` / `head` 度量复制到 pool | 安全则 pool 外框与 UKai 一致 |
-| 建面 | 逐面读池、用池内 `cmap` 叠加补充/替换项后**重建** cmap（仅 fmt4/fmt12）、写 `name` | 面对象 |
+| 建面 | 逐面读池，以该面 UKai 基底 cmap（`base_map`）为兜底映射，叠加 donor/调校 override 后**重建** cmap（仅 fmt4/fmt12）、写 `name` | 面对象 |
 | 写容器 | `TTCollection(faces).save(out, shareTables=True)`，先写 `.ttc.tmp` 再 `os.replace` | `FulinArplKai.ttc` |
 | 校验 | 面名、子表格式、补充/替换码位指向、未覆盖码位零变化、外框度量与 UKai 一致 | `work/verify-report.json` |
 
@@ -307,13 +305,26 @@ fontTools 4.69.1 的 `encode_format_2_0` 会忽略 decode 时存的 `glyphNameIn
 - **不改 `head.modified`**：原样保留上游时间戳，产物才可复现。
 - **文件名而非家族名承载产品身份**：`FulinArplKai.ttc`；发行说明里必须给出面到地区规范的对照表。
 
-命令行：
+命令行（`src/FulinArplKai/build.py`）：
 
 ```
-python src/FulinArplKai/build.py --output-dir tmp/arplkai/dist
+python src/FulinArplKai/build.py [选项]
 ```
 
-`--faces` 可选子集，`--conf-dir` 可指向别的配置目录（便于试验不同取字规则而不改仓库）。
+| 参数 | 作用 | 默认 |
+| --- | --- | --- |
+| `--faces` | 参与构建的面，逗号分隔 | `SC-CN,TC-HK,TC-TW` |
+| `--conf-dir` | `donor.conf` 所在目录 | `src/FulinArplKai/` |
+| `--output-dir` | 成品 TTC 输出目录 | `tmp/arplkai/dist` |
+| `--work-dir` | 池 TTF / 校验报告目录 | `<output-dir>/work` |
+| `--no-ext` | 跳过 Ext 独立面（只出三个混合面） | 关闭，默认含 Ext 面 |
+| `--tw-kai` | donor 源 `TW-Kai.ttf` | `tmp/cns11643/extract/TW-Kai.ttf` |
+| `--ukai` | 基底源 `ukai.ttc` | `tmp/cns11643/extract/ukai.ttc` |
+| `--ext-b` / `--ext-g` | Ext 独立面源 | `tmp/cns11643/extract/` 下对应 TTF |
+| `--log-file` | 日志落盘路径 | 仅控制台输出 |
+| `-v` / `--verbose` | DEBUG 级别日志 | 关闭 |
+
+产物：`<output-dir>/FulinArplKai.ttc`；`<work-dir>/FulinArplKai-pool.ttf`；`<work-dir>/verify-report.json`。
 
 ## 工具链复用
 
@@ -372,7 +383,7 @@ python src/FulinArplKai/build.py --output-dir tmp/arplkai/dist
 - **优点**：权利边界清晰；不触发 ARPL 的修改条款。
 - **代价**：文件里家族名不统一，产品名 `FulinArplKai` 只体现在文件名与发行说明上。
 
-### 路线 B：统一改名为 FulinArplKai 系列（`--rename-family`）
+### 路线 B：统一改名为 FulinArplKai 系列（设计备选，代码未实现该开关）
 
 面名改为 `FulinArplKai CN` / `HK` / `TW` 等，PostScript 名 `FulinArplKai-CN` 等。
 
@@ -385,7 +396,7 @@ python src/FulinArplKai/build.py --output-dir tmp/arplkai/dist
 
 | 编号 | 不变量 |
 | --- | --- |
-| 面数 | 混合面 3（SC-CN / TC-HK / TC-TW）；`--planes` 追加的扩展面排在后面 |
+| 面数 | 混合面 3（SC-CN / TC-HK / TC-TW）；未加 `--no-ext` 时 Ext 独立面排在 TTC 末尾 |
 | 码位 | 每面 `getBestCmap()` 与配置一致：补充码位指向 donor 副本，替换码位指向 donor 副本，其余码位指向基底；未覆盖码位零变化 |
 | 轮廓 | 抽样 200 字（覆盖 URO、Ext-A、西文、符号）坐标、端点数、`hmtx` 字宽与源一致；donor 字落在归一化基准 + ±15% 带宽内 |
 | 度量 | 每面 `unitsPerEm`、`hhea` 五项、`OS/2` typo/win 度量与基底 UKai 一致 |
@@ -398,7 +409,7 @@ python src/FulinArplKai/build.py --output-dir tmp/arplkai/dist
 | 可复现 | 同输入两次构建，`ttc` 逐字节一致 |
 | 体积 | `ttc` ≤ 基底源文件体积 × 1.05 + 追加 donor 轮廓实测体积 |
 
-验收由 `verify_ttc_faces.py` 与逐面 `compare_build_outputs.py --face` 自动断言；许可项在 CI 步骤里比对；体积项防止 `shareTables` 被误关。
+验收由 `build.py` 内的 `verify()` 读回 TTC 逐面断言，结果写入 `work/verify-report.json`；许可项在 CI 步骤里比对；体积项防止 `shareTables` 被误关。
 
 ## 体积预算
 
@@ -408,9 +419,9 @@ python src/FulinArplKai/build.py --output-dir tmp/arplkai/dist
 | --- | --- |
 | UKai 四面（共享轮廓，基底） | 17.2 MB |
 | TW-Kai（donor，按实际入池字形计） | 36.7 MB（全量上限，补充/替换入池后按池内轮廓核减） |
-| 加 Ext-B | +46.0 MB |
-| 加 Ext-G | +2.1 MB |
-| 加 Plus | +23.0 MB |
+| 加 Ext-B | +46.0 MB（Ext 独立面） |
+| 加 Ext-G | +2.1 MB（Ext 独立面） |
+| 加 Plus | +23.0 MB（暂未接入，不计入默认预算） |
 
 内存：`TTCollection.save` 会把每个面的表编译一遍，峰值预计 0.8–1.5 GB，GitHub runner 与开发机都可承受。Release 资产只有一个 zip；`glyf` 压缩率约 50%，最终体积以首次构建实测为准。
 
@@ -423,14 +434,14 @@ python src/FulinArplKai/build.py --output-dir tmp/arplkai/dist
 | Donor 轮廓溢出 | TW-Kai 轮廓变换后若超出 UKai 的 `hhea.ascent` 或 `descent`，donor 字会被裁掉 | 落盘前先跑溢出检测；有溢出只告警不改表，等用户决定 |
 | 行高不一致 | 混合面内 donor 已归一到 UKai 外框；不同面之间换面会改变行距 | 同一文稿固定一面，不跨面混排 |
 | 家族名不统一（路线 A） | 选择器里出现两种上游命名 | 接受；需要统一时切路线 B，但会转入衍生作品义务 |
-| 扩展面默认缺失 | 平面 2/3/15 的字不在默认产物里 | 用 `--planes` 显式开启；在发行说明注明覆盖范围 |
+| 扩展面覆盖范围 | 平面 2/3 由 Ext 独立面承载（`--no-ext` 可关闭）；平面 15（Plus）暂未接入 | 在发行说明注明各面覆盖范围；需要 Plus 时再接线 |
 | 上游 tag 固定 | links 指向具体 tag，CNS 数据更新需人工改 tag | 改 links 即触发重建，不做构建期自动追新 |
 
 **待决清单**：
 
 - 三面各自的 cmap 覆盖范围是否分化：目前三面码位集合相同，若将来 SC-CN 只收简体、TC-* 只收繁体，需要引入码位区间或字典，属于 conf 的扩展。
-- UKai TW MBE 是否入池：当前三面基底取 CN/HK/TW，TWMBE 作为可选参考面，是否纳入待体积与需求确认。
-- 扩展平面 donor 是否纳入默认池：取决于实际补充覆盖面需求。
+- UKai TW MBE 入池：已拍板纳入（第 3 面可用作基底/参考）；当前 `FACE_UKAI_INDEX` 只接 CN/HK/TW，TWMBE 接线待补。
+- 扩展平面 donor：暂不入 BMP 混合池；Ext-B / Ext-G 走独立 Ext 面，TW-Kai-Plus（平面 15）当前未接入构建。
 - 输出时是否裁剪池：池以 UKai 全量为基底，未被 cmap 引用的字形是否在写出前删除并重排 GID；裁体积但失去与上游逐字形对照，不裁则背着完整轮廓。当前按「不裁」落地，等体积预算紧张时再议。
 - donor 替换清单的判据：补充按 UKai 缺字自动生成候选，替换由配置逐字列举；两类清单的复核流程待定稿。
 
@@ -438,12 +449,12 @@ python src/FulinArplKai/build.py --output-dir tmp/arplkai/dist
 
 按 `.github` 既有约定新增 `.github/workflows/fulin-arplkai.yml`。
 
-- **触发路径**：`src/FulinArplKai/**`、`.github/workflows/fulin-arplkai.yml`、`.github/actions/setup-font-build/**`、`external/CJKUnifontsArphic/**`。PR 只构建，`main` push 与 `workflow_dispatch` 才发版。
-- **组件**：`uses: ./.github/actions/setup-font-build`，`install-glyph-compile: false`——只读现成 sfnt，不需要 fontmake/glyphsLib，也就不需要 `verify_patches()`。
-- **子模块**：`git submodule update --init --depth 1 -- external/CJKUnifontsArphic`，随后断言 `fonts-arphic-ukai.zip` 存在。
-- **下载**：`fetch_assets.py` + cache（见「CI 下载」）。
-- **构建**：`python src/FulinArplKai/build.py --output-dir dist --work-dir build/work/FulinArplKai`。
-- **门禁**：`verify_ttc_faces.py` 与逐面 `compare_build_outputs.py --face N`，失败即退出。
+- **触发路径**：`src/FulinArplKai/**`、`.github/workflows/fulin-arplkai.yml`、`external/CJKUnifontsArphic/**`。PR 只构建，`main` push 与 `workflow_dispatch` 才发版。
+- **运行环境**：`actions/setup-python`（Python 3.12）+ `fonttools==4.69.1`；只读现成 sfnt，不接 fontmake/glyphsLib，也不跑 `verify_patches()`。
+- **UKai 资产**：`external/CJKUnifontsArphic/` 不是 submodule（`checkout` 设 `submodules: false`），`fonts-arphic-ukai.zip` 随仓库提交，CI 先断言其存在再解压。
+- **下载**：`fetch_assets.py` 取 TW-Kai 与扩展字体到 `tmp/cns11643/extract/`（见「CI 下载」）。
+- **构建**：`python src/FulinArplKai/build.py --faces SC-CN,TC-HK,TC-TW --output-dir dist`（中间产物落 `dist/work/`）。
+- **门禁**：`build.py` 内 `verify()` 读回 TTC 逐面断言并写 `verify-report.json`，失败即退出；许可项在后续步骤比对。
 - **打包**：`FulinArplKai.ttc.zip`，只含 ttc；`dist/licenses/` 只进 artifact，不进 Release。
 - **发版**：tag `fulinarplkai-YYYYMMDDThhmmssZ`，标题 `FulinArplKai YYYY-MM-DDThh:mm:ssZ`，时间戳在第一步生成、全程复用；`cancel-in-progress: false`。
 - **不新增整体构建 workflow**，遵守「一个字体一个 workflow」。
