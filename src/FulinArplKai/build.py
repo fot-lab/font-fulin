@@ -39,16 +39,7 @@ EXT_FACE_NAME = "Ext"
 
 FACES = ("SC-CN", "TC-HK", "TC-TW")
 UKAI_FACE_INDEX = {"CN": 0, "HK": 1, "TW": 2, "TWMBE": 3}
-# 面名缺省对应的 UKai 面，conf 里 ukai_face 可覆盖
-DEFAULT_UKAI_FACE = {"SC-CN": "CN", "TC-HK": "HK", "TC-TW": "TW"}
-
-# UKai → TW-Kai 的轮廓变换参数（等比例缩放 + center 对齐平移）
-# 标定：19 个代表常用字直接读矢量 bbox 极值（不渲染），高度比 mean=0.9748、
-# 宽度比 mean=0.9793；CJK 以字面高度为主要对齐轴，scale 取高度比。
-# shift 用 center 对齐：dx = cx_TW - cx_UK*scale，dy = cy_TW - cy_UK*scale。
-# （旧版按全局 mean bbox 推得 0.914434，被 UKai 上/下伸离群字形拉偏，导致 donor 偏小约 8.6%）
-UKAI_TRANSFORM_SCALE = (0.9748, 0.9748)   # (sx, sy)
-UKAI_TRANSFORM_SHIFT  = (+9.64, -92.93)   # (dx, dy) — 先 scale 后 shift，让 center_x/center_y 都对齐
+BASE_TOKEN = "base"
 
 FAMILY_PREFIX = "FulinArplKai"
 TYPOGRAPHIC_FAMILY = "FulinArplKai"
@@ -63,60 +54,52 @@ class Conf:
     """一份面的取字配置。"""
 
     face: str
-    ukai_face: str
     codepoints: list[int] = field(default_factory=list)
-    # UKai donor 逐字变换参数：码位 -> {"scale": 等比系数(乘全局 scale), "dy": 纵向平移(加全局 dy)}
+    # UKai donor 逐字绝对变换：码位 -> {"face": 面名, "scale": 等比系数, "dx": 水平平移, "dy": 纵向平移}
     params: dict[int, dict[str, float]] = field(default_factory=dict)
-    # TW-Kai 基底字逐字调校参数：码位 -> {"scale": 等比系数(直接乘到原轮廓), "dy": 纵向平移(直接加到原轮廓)}
+    # TW-Kai 基底字逐字调校：码位 -> {"scale": 等比系数, "dx": 水平平移, "dy": 纵向平移}
     base_tunes: dict[int, dict[str, float]] = field(default_factory=dict)
     source: Path | None = None
 
 
-ROLE_TOKENS = {"ukai", "base"}
-
-
 def parse_conf(text: str, face: str) -> Conf:
-    """解析 conf 文本。`#` 起注释；`key = value` 只认 ukai_face；其余每行是字符或 U+XXXX。
+    """解析 conf 文本。`#` 起注释；不接受 key = value 头键。
 
-    行首角色前缀（可选，缺省 ukai）：
-      `ukai  U+5145 scale=0.96 dy=-6  # 充`  —— 改取 UKai 轮廓；
-      `base  U+56FD scale=1.0  dy=-17 # 国`  —— 保留 TW-Kai 原轮廓，仅做逐字缩放/平移调校。
+    行首为来源选择器：
+      `base  U+56FD scale=1.0  dx=0  dy=-17  # 国`  —— 保留 TW-Kai 原轮廓，逐字缩放/平移；
+      `CN    U+53CA scale=0.95 dx=+9.6 dy=-138.8 # 及` —— 从 ukai.ttc 的 CN 面取轮廓。
 
-    逐字参数（写在注释之前，两类角色格式一致）：
-      `scale=` 等比系数；ukai 乘到全局 UKAI_TRANSFORM_SCALE 上，base 直接乘到原轮廓，缺省 1.0；
-      `dy=`   纵向平移量；ukai 加到全局 UKAI_TRANSFORM_SHIFT 的 y 上，base 直接加到原轮廓 y 上，缺省 0。
+    逐字参数（注释之前），均为绝对值：
+      `scale=` 等比系数，直接乘到原轮廓，缺省 1.0；
+      `dx=`    水平平移，缺省 0；
+      `dy=`    纵向平移（字体坐标 y 向上），缺省 0。
     """
-    ukai_face = DEFAULT_UKAI_FACE.get(face, "CN")
     codepoints: list[int] = []
     params: dict[int, dict[str, float]] = {}
     base_tunes: dict[int, dict[str, float]] = {}
+    face_tokens = "/".join(UKAI_FACE_INDEX)
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        matched = KEY_VALUE.match(line)
-        if matched:
-            key, value = matched.group(1).lower(), matched.group(2)
-            if key == "ukai_face":
-                if value.upper() not in UKAI_FACE_INDEX:
-                    raise ValueError(
-                        f"{face} 第 {lineno} 行：ukai_face 只能是 "
-                        f"{'/'.join(UKAI_FACE_INDEX)}，收到 {value!r}"
-                    )
-                ukai_face = value.upper()
-            else:
-                raise ValueError(f"{face} 第 {lineno} 行：未知键 {key!r}")
-            continue
         tokens = line.split()
-        role = "ukai"
-        if tokens and tokens[0].lower() in ROLE_TOKENS:
-            role = tokens[0].lower()
+        head = tokens[0].lower()
+        if head == BASE_TOKEN:
+            role, donor_face = "base", None
             tokens = tokens[1:]
-        pending: int | None = None
+        elif head.upper() in UKAI_FACE_INDEX:
+            role, donor_face = "donor", head.upper()
+            tokens = tokens[1:]
+        else:
+            raise ValueError(
+                f"{face} 第 {lineno} 行：行首必须是 {BASE_TOKEN} 或 UKai 面名 "
+                f"{face_tokens}，收到 {tokens[0]!r}"
+            )
         role_params = base_tunes if role == "base" else params
+        pending: int | None = None
         for token in tokens:
             kv = KEY_VALUE.match(token)
-            if kv and kv.group(1).lower() in ("scale", "dy"):
+            if kv and kv.group(1).lower() in ("scale", "dx", "dy"):
                 if pending is None:
                     raise ValueError(f"{face} 第 {lineno} 行：参数 {token} 未跟在码位之后")
                 pkey = kv.group(1).lower()
@@ -131,20 +114,21 @@ def parse_conf(text: str, face: str) -> Conf:
             matched = U_PLUS.match(token)
             if matched:
                 cp = int(matched.group(1), 16)
-                if role == "ukai":
+                if role == "donor":
                     codepoints.append(cp)
+                    params.setdefault(cp, {})["face"] = donor_face
                 pending = cp
                 continue
             for ch in token:
                 cp = ord(ch)
-                if role == "ukai":
+                if role == "donor":
                     codepoints.append(cp)
+                    params.setdefault(cp, {})["face"] = donor_face
                 pending = cp
     # 去重并保持书写顺序，便于产物可复现
     seen: set[int] = set()
     unique = [cp for cp in codepoints if cp not in seen and not seen.add(cp)]
-    return Conf(face=face, ukai_face=ukai_face, codepoints=unique,
-                params=params, base_tunes=base_tunes)
+    return Conf(face=face, codepoints=unique, params=params, base_tunes=base_tunes)
 
 
 def load_conf(conf_dir: Path, face: str) -> Conf:
@@ -237,6 +221,15 @@ def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
 
     变换：先递归导入 sub glyph（它们各自也会被变换），再把复合字形展平成 simple，
     用仿射变换变换所有轮廓点。suffix 决定递归组件副本的命名后缀。
+
+    坐标口径（必须与 tmp/arplkai/tune/normalize.py 完全一致，否则字形会漂移）：
+      - 字面空间：1024 em（TW-Kai / ukai 的 head.unitsPerEm 都是 1024，无需再乘 em 比例）；
+      - y 轴向上（fontTools glyf 原生方向），基线 y=0，横向原点 x=0（字形原点，不是左边界）；
+      - 变换只有一条式子：p' = (x·sx + dx, y·sy + dy)，scale 绕 **字形原点** 缩放，
+        再整体平移 dx/dy；不做「绕 bbox 中心缩放」「先平移后缩放」等其它合成顺序；
+      - dx/dy 是"字面框中心对齐后"的绝对平移量，与 normalize.normalize()、
+        normalize.apply_limits() 算出的 dx=B.cx−s·A.cx、dy=B.cy−s·A.cy 同一口径。
+      conf 里的 scale/dx/dy 就是按这个顺序施加的绝对量，tune 与 build 共用同一套数值。
     """
     if name in seen:
         return seen[name]
@@ -257,10 +250,14 @@ def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
     if not glyph.isComposite():
         sx, sy = scale
         dx, dy = shift
+        raw = None
         for attr in ("coordinates",):  # Glyph 对象的轮廓点容器
             coords = getattr(glyph, attr, None)
             if coords is None:
                 continue
+            if len(coords):
+                raw = (min(c[0] for c in coords), min(c[1] for c in coords),
+                       max(c[0] for c in coords), max(c[1] for c in coords))
             for i in range(len(coords)):
                 # glyf 坐标与 hhea/hmtx 度量都是整型；先四舍五入，避免落盘时
                 # hhea.recalc 把浮点 extent 打包进 int16 报错。
@@ -271,6 +268,16 @@ def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
             ys = [c[1] for c in glyph.coordinates]
             glyph.xMin, glyph.xMax = min(xs), max(xs)
             glyph.yMin, glyph.yMax = min(ys), max(ys)
+            # 口径自检：bbox 必须等于 round((原始 bbox)·s + d)，与 tune/normalize 同一式子；
+            # 逐点四舍五入最多带来 ±1 单位偏差，超出即说明变换顺序或原点口径被改坏。
+            if raw is not None:
+                expect = (round(raw[0] * sx + dx), round(raw[1] * sy + dy),
+                          round(raw[2] * sx + dx), round(raw[3] * sy + dy))
+                got = (glyph.xMin, glyph.yMin, glyph.xMax, glyph.yMax)
+                if any(abs(g - e) > 1 for g, e in zip(got, expect)):
+                    raise AssertionError(
+                        f"{new_name} 坐标口径自检失败：bbox={got} 期望≈{expect}（p'=p·s+d）"
+                    )
 
     pool["glyf"].glyphs[new_name] = glyph
 
@@ -292,6 +299,44 @@ def import_glyph(src, name: str, pool, new_name: str, seen: dict[str, str],
     order.append(new_name)
     pool.setGlyphOrder(order)
     return new_name
+
+
+def transform_glyph_inplace(font, name: str,
+                            scale: tuple[float, float] = (1.0, 1.0),
+                            shift: tuple[float, float] = (0.0, 0.0)) -> None:
+    """原地对 font 里已有的字形施加 `p' = p·s + d`，不复制字形。
+
+    坐标口径与 import_glyph 完全一致：1024 em、y 向上、基线 y=0、横向原点 x=0 为字形原点、
+    scale 绕字形原点、先缩放后平移一次合成；hmtx.LSB 随 xMin 同步换算。
+    用于基底字（base 行）调校：TW-Kai 每个码位对应唯一字形（实测无共用），
+    原地改点即可，省掉一份 `.twkai-tune` 副本——否则 URO 全表调校会把字形数顶破
+    maxp 的 65535 上限。
+    """
+    glyf = font["glyf"]
+    glyph = glyf[name]
+    if glyph.isComposite():
+        glyph.expand(glyf)
+    sx, sy = scale
+    dx, dy = shift
+    coords = getattr(glyph, "coordinates", None)
+    if coords is None or not len(coords):
+        return
+    raw = (min(c[0] for c in coords), min(c[1] for c in coords),
+           max(c[0] for c in coords), max(c[1] for c in coords))
+    for i in range(len(coords)):
+        coords[i] = (round(coords[i][0] * sx + dx), round(coords[i][1] * sy + dy))
+    xs = [c[0] for c in coords]
+    ys = [c[1] for c in coords]
+    glyph.xMin, glyph.xMax = min(xs), max(xs)
+    glyph.yMin, glyph.yMax = min(ys), max(ys)
+    expect = (round(raw[0] * sx + dx), round(raw[1] * sy + dy),
+              round(raw[2] * sx + dx), round(raw[3] * sy + dy))
+    got = (glyph.xMin, glyph.yMin, glyph.xMax, glyph.yMax)
+    if any(abs(g - e) > 1 for g, e in zip(got, expect)):
+        raise AssertionError(f"{name} 坐标口径自检失败：bbox={got} 期望≈{expect}（p'=p·s+d）")
+    if "hmtx" in font and name in font["hmtx"].metrics:
+        adv, lsb = font["hmtx"].metrics[name]
+        font["hmtx"].metrics[name] = (adv, round(lsb * sx + dx))
 
 
 def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
@@ -316,14 +361,33 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
     base_by_signature_params: dict[str, dict[str, float]] = {}
     reserved: set[str] = set(base_order)
 
+    # 基底调校：直接在池内 TW-Kai 字形上原地变换（不复制），必要时才开干净副本。
+    # 原因：每个 base 码位在 TW-Kai 里对应唯一字形，复制会让字形数越过 maxp 65535 上限。
+    transformed: dict[str, dict[str, float]] = {}
+    pristine: list = []
+
+    def pristine_source():
+        if not pristine:
+            pristine.append(TTFont(str(tw_path), lazy=False))
+        return pristine[0]
+
     for conf in confs:
-        face_index = UKAI_FACE_INDEX[conf.ukai_face]
-        donor = collection.fonts[face_index]
-        donor_cmap = donor.getBestCmap()
-        donor_name = donor["name"].getDebugName(1) or f"face{face_index}"
         seen: dict[str, str] = {}
         table: dict[int, str] = {}
+        donor_cache: dict[str, tuple[object, dict[int, str], str]] = {}
+
+        def donor_for(face: str):
+            if face not in donor_cache:
+                face_index = UKAI_FACE_INDEX[face]
+                donor = collection.fonts[face_index]
+                name = donor["name"].getDebugName(1) or f"face{face_index}"
+                donor_cache[face] = (donor, donor.getBestCmap(), name)
+            return donor_cache[face]
+
         for codepoint in conf.codepoints:
+            gp = conf.params.get(codepoint) or {}
+            donor_face = str(gp.get("face") or "CN")
+            donor, donor_cmap, donor_name = donor_for(donor_face)
             src_name = donor_cmap.get(codepoint)
             if src_name is None:
                 logger.warning(
@@ -336,16 +400,17 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
                 continue
 
             # UKai 四面共用一份 glyf，同一字形会重复出现；按轮廓指纹复用池内副本
-            gp = conf.params.get(codepoint) or {}
             glyph_k = float(gp.get("scale", 1.0))
+            glyph_dx = float(gp.get("dx", 0.0))
             glyph_dy = float(gp.get("dy", 0.0))
-            eff_scale = (UKAI_TRANSFORM_SCALE[0] * glyph_k, UKAI_TRANSFORM_SCALE[1] * glyph_k)
-            eff_shift = (UKAI_TRANSFORM_SHIFT[0], UKAI_TRANSFORM_SHIFT[1] + glyph_dy)
+            eff_scale = (glyph_k, glyph_k)
+            eff_shift = (glyph_dx, glyph_dy)
             signature = glyph_signature(donor, src_name)
+            params_key = {"scale": glyph_k, "dx": glyph_dx, "dy": glyph_dy}
             if signature is not None and signature in by_signature:
                 new_name = by_signature[signature]
                 prev = by_signature_params.get(signature)
-                if prev != {"scale": glyph_k, "dy": glyph_dy}:
+                if prev != params_key:
                     logger.warning(
                         "%s：U+%04X 与已入池字形轮廓相同但逐字参数不同，沿用首份参数 %s",
                         conf.face, codepoint, prev,
@@ -361,7 +426,7 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
                              scale=eff_scale, shift=eff_shift)
                 if signature is not None:
                     by_signature[signature] = new_name
-                    by_signature_params[signature] = {"scale": glyph_k, "dy": glyph_dy}
+                    by_signature_params[signature] = params_key
             table[codepoint] = new_name
             stats["imported"].append(
                 {
@@ -385,30 +450,39 @@ def build_pool(tw_path: Path, ukai_path: Path, confs: list[Conf], logger):
                 stats["missing"].append({"face": conf.face, "codepoint": f"U+{codepoint:04X}"})
                 continue
             glyph_k = float(gp.get("scale", 1.0))
+            glyph_dx = float(gp.get("dx", 0.0))
             glyph_dy = float(gp.get("dy", 0.0))
             eff_scale = (glyph_k, glyph_k)
-            eff_shift = (0.0, glyph_dy)
-            signature = glyph_signature(base_src, base_src_name)
-            if signature is not None and signature in base_by_signature:
-                new_name = base_by_signature[signature]
-                prev = base_by_signature_params.get(signature)
-                if prev != {"scale": glyph_k, "dy": glyph_dy}:
-                    logger.warning(
-                        "%s：基底调校 U+%04X 与已入池字形轮廓相同但参数不同，沿用首份 %s",
-                        conf.face, codepoint, prev,
-                    )
+            eff_shift = (glyph_dx, glyph_dy)
+            base_params = {"scale": glyph_k, "dx": glyph_dx, "dy": glyph_dy}
+            prev = transformed.get(base_src_name)
+            if prev is None:
+                # 首次用到该字形：原地变换，池里不留副本
+                transform_glyph_inplace(pool, base_src_name, eff_scale, eff_shift)
+                transformed[base_src_name] = base_params
+                new_name = base_src_name
+            elif prev == base_params:
+                new_name = base_src_name
                 stats["deduplicated"] += 1
             else:
+                # 同一字形被另一个码位用不同参数调过：从干净源另开副本
+                logger.warning(
+                    "%s：基底调校 U+%04X 与已调过的字形 %s 参数不同，另开干净副本",
+                    conf.face, codepoint, base_src_name,
+                )
+                srcf = pristine_source()
+                src_name = srcf.getBestCmap().get(codepoint)
+                if src_name is None:
+                    logger.warning("%s：基底调校 U+%04X 在干净源里不存在，跳过", conf.face, codepoint)
+                    stats["missing"].append({"face": conf.face, "codepoint": f"U+{codepoint:04X}"})
+                    continue
                 base = f"{base_src_name}.twkai-tune"
                 new_name, suffix = base, 2
                 while new_name in reserved:
                     new_name, suffix = f"{base}.{suffix}", suffix + 1
                 reserved.add(new_name)
-                import_glyph(base_src, base_src_name, pool, new_name, base_seen,
+                import_glyph(srcf, src_name, pool, new_name, base_seen,
                              scale=eff_scale, shift=eff_shift, suffix="twkai-tune")
-                if signature is not None:
-                    base_by_signature[signature] = new_name
-                    base_by_signature_params[signature] = {"scale": glyph_k, "dy": glyph_dy}
             table[codepoint] = new_name
             stats["imported"].append(
                 {
@@ -487,6 +561,49 @@ def _align_metrics(pool, baseline_path: Path, logger) -> None:
         logger.info("外框已对齐（从 TW-Kai 复制 %d 项）：%s", len(changed), ", ".join(changed))
     else:
         logger.info("外框度量与 TW-Kai 一致，无需对齐")
+
+
+def _ink_extents(pool) -> tuple[int, int]:
+    """全池 ink 的上下界（所有有轮廓字形，base 与 donor 一视同仁）。"""
+    glyf = pool["glyf"]
+    top = bot = None
+    for name in pool.getGlyphOrder():
+        if name not in glyf.glyphs:
+            continue
+        g = glyf[name]
+        if g.numberOfContours == 0:
+            continue
+        top = g.yMax if top is None else max(top, g.yMax)
+        bot = g.yMin if bot is None else min(bot, g.yMin)
+    return (top or 0), (bot or 0)
+
+
+def _cover_ink(pool, ink_top: int, ink_bot: int, logger) -> None:
+    """把裁剪范围扩到覆盖全池 ink：OS/2.usWinAscent/usWinDescent 与 head.bbox。
+
+    hhea / sTypo 不动——行距沿用 TW-Kai；usWin 与 head 的语义就是"裁剪边界"，
+    必须包住所有字形 ink，否则 Windows GDI 会截断超出部分。
+    """
+    changed: list[str] = []
+    os2 = pool["OS/2"]
+    if os2.usWinAscent < ink_top:
+        os2.usWinAscent = ink_top
+        changed.append(f"usWinAscent→{ink_top}")
+    if os2.usWinDescent < -ink_bot:
+        os2.usWinDescent = -ink_bot
+        changed.append(f"usWinDescent→{-ink_bot}")
+    head = pool["head"]
+    if head.yMax < ink_top:
+        head.yMax = ink_top
+        changed.append(f"head.yMax→{ink_top}")
+    if head.yMin > ink_bot:
+        head.yMin = ink_bot
+        changed.append(f"head.yMin→{ink_bot}")
+
+    if changed:
+        logger.info("裁剪范围已扩到覆盖全池 ink：%s", ", ".join(changed))
+    else:
+        logger.info("裁剪范围已覆盖全池 ink，无需扩展")
 
 
 def build_cmap(mapping: dict[int, str]):
@@ -790,7 +907,8 @@ def main(argv: list[str] | None = None) -> int:
 
     confs = [load_conf(args.conf_dir.resolve(), face) for face in faces]
     for conf in confs:
-        logger.info("配置 %s：ukai_face=%s，%d 个码位", conf.source.name, conf.ukai_face, len(conf.codepoints))
+        logger.info("配置 %s：%d 个 donor 码位、%d 个基底调校码位",
+                    conf.source.name, len(conf.codepoints), len(conf.base_tunes))
 
     work_dir = args.work_dir or (args.output_dir / "work")
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -799,46 +917,46 @@ def main(argv: list[str] | None = None) -> int:
         args.tw_kai.resolve(), args.ukai.resolve(), confs, logger
     )
 
-    # ====== 溢出检测 + 外框对齐（以 TW-Kai hhea 为裁剪框） ======
-    # 从 baseline TW-Kai 读 hhea asc/desc 作为最终外框
+    # ====== 垂直度量：统一口径（全池 ink 为准，不再拿单一来源字体的 hhea 当尺） ======
+    # 判据只有一条：成品声明的垂直度量必须覆盖全池所有字形的 ink；
+    # 因此 base 字与 donor 字用同一把尺，只有 ink 超出 em 方框才算真异常。
+    # 行距仍沿用 TW-Kai 的 hhea / sTypo；裁剪范围（usWin / head.bbox）扩到覆盖 ink。
     baseline = TTFont(str(args.tw_kai), lazy=False)
     bx_ascent = baseline["hhea"].ascent
     bx_descent = baseline["hhea"].descent
-    logger.info("外框参考：TW-Kai hhea ascent=%d descent=%d (高 %d)",
-                bx_ascent, bx_descent, bx_ascent - bx_descent)
     baseline.close()
+    logger.info("行距基准：TW-Kai hhea ascent=%d descent=%d (高 %d)",
+                bx_ascent, bx_descent, bx_ascent - bx_descent)
 
-    # 检查 pool 里所有 donor / 基底调校字形是否溢出
+    ink_top, ink_bot = _ink_extents(pool)
+    em = pool["head"].unitsPerEm
     donor_names = [g for g in pool.getGlyphOrder() if g.endswith("ukai") or "twkai-tune" in g]
-    overflowed: list[tuple[str, int, int, int, int]] = []  # (name, yMin, yMax, excess_top, excess_bot)
-    all_yMin, all_yMax = [], []
+    logger.info("全池 ink：yMax=%d yMin=%d（em=%d，字面高 %d）",
+                ink_top, ink_bot, em, ink_top - ink_bot)
+    if ink_top > bx_ascent or ink_bot < bx_descent:
+        logger.info("  超出 TW-Kai 行距框属正常差异：上方 %d、下方 %d（由 usWin / head 覆盖，行距不变）",
+                    max(0, ink_top - bx_ascent), max(0, bx_descent - ink_bot))
+
+    oversized = []
     for name in donor_names:
         if name not in pool["glyf"].glyphs:
             continue
         g = pool["glyf"][name]
-        yMin, yMax = g.yMin, g.yMax
-        all_yMin.append(yMin); all_yMax.append(yMax)
-        exc_top = max(0, yMax - bx_ascent)
-        exc_bot = max(0, bx_descent - yMin)
-        if exc_top or exc_bot:
-            overflowed.append((name, yMin, yMax, exc_top, exc_bot))
-
-    if overflowed:
-        logger.warning("⚠ donor 字形有 %d / %d 溢出（外框 ascent=%d descent=%d）：",
-                       len(overflowed), len(donor_names), bx_ascent, bx_descent)
-        for name, yMin, yMax, exc_top, exc_bot in overflowed[:20]:
-            parts = []
-            if exc_top: parts.append(f"上方 +{exc_top}")
-            if exc_bot: parts.append(f"下方 +{exc_bot}")
-            logger.warning("  %s: yMin=%d yMax=%d  %s", name, yMin, yMax, ", ".join(parts))
-        if len(overflowed) > 20:
-            logger.warning("  ... 还有 %d 个省略", len(overflowed) - 20)
-        logger.warning("  → 不修改任何表，等用户决定")
+        if g.yMax > em or g.yMin < -em:
+            oversized.append((name, g.yMin, g.yMax))
+    if oversized:
+        logger.warning("⚠ 有 %d 个 donor 字形 ink 超出 em 方框（±%d），属真实异常：",
+                       len(oversized), em)
+        for name, yMin, yMax in oversized[:10]:
+            logger.warning("  %s: yMin=%d yMax=%d", name, yMin, yMax)
+        if len(oversized) > 10:
+            logger.warning("  ... 还有 %d 个省略", len(oversized) - 10)
     else:
-        logger.info("donor %d 字形全部在框内（yMin range [%d..%d], yMax range [%d..%d]）",
-                    len(donor_names), min(all_yMin), max(all_yMin), min(all_yMax), max(all_yMax))
-        # → 以 TW-Kai 度量更新 pool 的 hhea / OS/2 / head
-        _align_metrics(pool, args.tw_kai, logger)
+        logger.info("donor %d 字形 ink 均在 em 方框内", len(donor_names))
+
+    # 度量对齐（总是执行）：行距取 TW-Kai，裁剪范围再扩到覆盖全池 ink
+    _align_metrics(pool, args.tw_kai, logger)
+    _cover_ink(pool, ink_top, ink_bot, logger)
 
     pool_path = work_dir / "FulinArplKai-pool.ttf"
     pool.save(str(pool_path))
