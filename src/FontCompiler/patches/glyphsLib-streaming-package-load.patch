@@ -1,5 +1,5 @@
 diff --git a/Lib/glyphsLib/parser.py b/Lib/glyphsLib/parser.py
-index bea6e754..477ec40f 100644
+index bea6e754..fc4ab6ff 100644
 --- a/Lib/glyphsLib/parser.py
 +++ b/Lib/glyphsLib/parser.py
 @@ -19,6 +19,7 @@ import glyphsLib
@@ -10,7 +10,7 @@ index bea6e754..477ec40f 100644
  import sys
  
  logger = logging.getLogger(__name__)
-@@ -139,6 +140,200 @@ def load_glyphspackage(package_dir):
+@@ -139,6 +140,435 @@ def load_glyphspackage(package_dir):
      return data
  
  
@@ -94,17 +94,303 @@ index bea6e754..477ec40f 100644
 +    return font
 +
 +
-+def parse_glyph_file(path, font, parser):
-+    """Parse one ``.glyph`` file into a parent-wired GSGlyph.
++def parse_glyph_file(source, font, parser):
++    """Parse one glyph into a parent-wired GSGlyph.
 +
-+    The glyph is NOT stored in the font; the caller owns the reference.
++    ``source`` is either a ``.glyph`` file path or a :class:`GlyphSlice`
++    pointing at one element of a single-file ``.glyphs`` array;
++    ``_stream_build_glyph`` and ``_LazyGlyphsMap`` pass whatever the glyph
++    index holds, so both layouts share this function.
 +    """
-+    with open(path, "r", encoding="utf-8") as fh:
-+        glyph_dict = openstep_plist.load(fh, use_numbers=True)
++    if isinstance(source, GlyphSlice):
++        glyph_dict = source.read_dict()
++    else:
++        with open(source, "r", encoding="utf-8") as fh:
++            glyph_dict = openstep_plist.load(fh, use_numbers=True)
 +    glyph = parser._parse(glyph_dict, glyphsLib.classes.GSGlyph)
 +    del glyph_dict
 +    font._setupGlyph(glyph)
 +    return glyph
++
++
++# --- local patch: streaming single-file .glyphs (font-fulin) --------------
++#
++# A single-file .glyphs is one OpenStep plist document: openstep_plist has no
++# incremental parser, so upstream load() materializes the whole tree (~20x the
++# text size in Python objects). The file itself is flat and line-oriented
++# (``key = value;`` with ``{}();`` delimiters, quoted strings with backslash
++# escapes), so each glyph can be addressed as a byte range. That gives the
++# same unit as a ``.glyph`` file and lets the pipeline mode reuse everything.
++
++_DELIMITER_RE = re.compile(rb'[{()}"\\]')
++_GLYPHS_KEY = b"glyphs = ("
++_GLYPHNAME_HEAD_RE = re.compile(rb'(?m)^glyphname = (?:"([^"\n]*)"|([^;\n]+));')
++
++
++class GlyphSlice:
++    """Byte range of one glyph dict inside a single-file ``.glyphs``."""
++
++    __slots__ = ("path", "start", "end")
++
++    def __init__(self, path, start, end):
++        self.path = Path(path)
++        self.start = start
++        self.end = end
++
++    def __repr__(self):
++        return f"GlyphSlice({self.path.name}, {self.start}:{self.end})"
++
++    def read_bytes(self):
++        return _slice_handle(self.path).read_range(self.start, self.end)
++
++    def read_dict(self):
++        return openstep_plist.loads(self.read_bytes().decode("utf-8"), use_numbers=True)
++
++    def head_bytes(self, limit=512):
++        return self.read_bytes()[:limit]
++
++
++class _SliceHandle:
++    """One buffered handle per .glyphs file, seek+read per glyph.
++
++    Opening the 114 MB file once and seeking beats reopening it 12k times,
++    and keeps only the requested slice in memory (unlike reading the whole
++    file or mmapping it, whose pages would count towards RSS).
++    """
++
++    __slots__ = ("path", "fh")
++
++    def __init__(self, path):
++        self.path = path
++        self.fh = open(path, "rb")
++
++    def read_range(self, start, end):
++        self.fh.seek(start)
++        return self.fh.read(end - start)
++
++
++_SLICE_HANDLES: dict[str, _SliceHandle] = {}
++
++
++def _slice_handle(path):
++    key = str(path)
++    handle = _SLICE_HANDLES.get(key)
++    if handle is None or handle.fh.closed:
++        handle = _SliceHandle(key)
++        _SLICE_HANDLES[key] = handle
++    return handle
++
++
++def _scan_glyph_array(path):
++    """Return ``(open_paren, close_paren, [(start, end), ...])`` in bytes.
++
++    Pure delimiter scan: braces, parens and quotes, with string state and
++    escapes tracked across read windows, so memory stays at one window no
++    matter how large the file is.
++    """
++    size = Path(path).stat().st_size
++    if size <= 0:
++        raise ValueError(f"{Path(path).name} 是空文件")
++    key_at = None
++    with open(path, "rb") as fh:
++        tail = b""
++        base = 0
++        while True:
++            block = fh.read(1 << 20)
++            if not block:
++                break
++            hay = tail + block
++            idx = hay.find(_GLYPHS_KEY)
++            if idx >= 0:
++                key_at = base - len(tail) + idx
++                break
++            base += len(block)
++            tail = hay[-(len(_GLYPHS_KEY) - 1) :] if block else b""
++    if key_at is None:
++        raise ValueError(f"{Path(path).name} 里找不到顶层 glyphs 数组")
++
++    open_paren = key_at + len(_GLYPHS_KEY) - 1
++    ranges: list[tuple[int, int]] = []
++    depth = 1
++    in_string = False
++    escaped = False
++    element_start = None
++    position = open_paren + 1
++    close_paren = None
++
++    with open(path, "rb") as fh:
++        fh.seek(position)
++        while True:
++            block = fh.read(4 << 20)
++            if not block:
++                break
++            for match in _DELIMITER_RE.finditer(block):
++                ch = match.group()
++                pos = position + match.start()
++                if in_string:
++                    if escaped:
++                        escaped = False
++                    elif ch == b"\\":
++                        escaped = True
++                    elif ch == b'"':
++                        in_string = False
++                    continue
++                if ch == b'"':
++                    in_string = True
++                elif ch == b"{":
++                    if depth == 1 and element_start is None:
++                        element_start = pos
++                    depth += 1
++                elif ch == b"}":
++                    depth -= 1
++                    if depth == 1 and element_start is not None:
++                        ranges.append((element_start, pos + 1))
++                        element_start = None
++                elif ch == b"(":
++                    depth += 1
++                else:  # ")"
++                    depth -= 1
++                    if depth == 0:
++                        close_paren = pos
++                        break
++            if close_paren is not None:
++                break
++            position += len(block)
++
++    if close_paren is None:
++        raise ValueError(f"{Path(path).name} 的 glyphs 数组没有闭合")
++    if not ranges:
++        raise ValueError(f"{Path(path).name} 的 glyphs 数组为空")
++    del size
++    return open_paren, close_paren, ranges
++
++
++def _read_glyphs_header(path, open_paren, close_paren, font=None):
++    """Parse font-level data with the glyphs array emptied out.
++
++    ``glyphs = ( )`` keeps the document a valid plist, so the real parser
++    handles masters/features/instances/kerning and the result is a GSFont
++    shell with an empty glyph list.
++    """
++    with open(path, "rb") as fh:
++        head = fh.read(open_paren + 1)
++        fh.seek(close_paren)
++        tail = fh.read()
++    blob = head + b")" + tail[1:]
++    data = openstep_plist.loads(blob.decode("utf-8"), use_numbers=True)
++    data.pop("glyphs", None)
++    if font is None:
++        font = glyphsLib.classes.GSFont()
++    p = Parser(current_type=font.__class__)
++    p.parse_into_object(font, data)
++    del data, blob, head, tail
++    return font, p
++
++
++def _record_glyph_meta(d, meta):
++    """Accumulate the scalar records one glyph dict contributes to ``meta``.
++
++    Handles both dialects: Glyphs 2 single files store ``components`` as
++    ``{name = A;}`` dicts, Glyphs 3 packages store ``shapes`` with ``ref``.
++    """
++    name = d.get("glyphname")
++    meta["export"][name] = bool(d.get("export", True))
++    if d.get("smartComponentAxes"):
++        meta["smart"].add(name)
++    kern = {}
++    for attr in ("leftKerningGroup", "rightKerningGroup"):
++        value = d.get(attr)
++        if value:
++            kern[attr] = value
++    meta["kerning"][name] = kern
++
++    comps = []
++    for layer in d.get("layers", []) or []:
++        layer_id = layer.get("layerId")
++        master_id = layer.get("associatedMasterId") or layer_id
++        attrs = layer.get("attributes") or {}
++        is_master = master_id == layer_id
++        is_bracket = "axisRules" in attrs
++        is_brace = "coordinates" in attrs
++        if not (is_master or is_bracket or is_brace):
++            continue
++        for component in layer.get("components", []) or []:
++            ref = component.get("name")
++            if ref:
++                comps.append(ref)
++        for shape in layer.get("shapes", []) or []:
++            ref = shape.get("ref")
++            if ref:
++                comps.append(ref)
++        if any(
++            (h.get("type") or "").upper() == "CORNER"
++            for h in layer.get("hints", []) or []
++        ):
++            meta["corner"] = True
++        if layer.get("vertWidth") is not None or layer.get("vertOrigin") is not None:
++            meta["vert"] = True
++        if is_brace:
++            coords_raw = attrs["coordinates"]
++            coords = tuple(float(v) for v in coords_raw)
++            layer_name = "{%s}" % ", ".join(str(v) for v in coords_raw)
++            meta["brace"].append((name, layer_name, master_id, coords))
++        if "colorPalette" in attrs:
++            idx = attrs["colorPalette"]
++            idx = 0xFFFF if idx == "*" else int(idx)
++            meta["palette"].setdefault(name, {}).setdefault(master_id, []).append(idx)
++    meta["components"][name] = comps
++    return name
++
++
++def _empty_meta():
++    return {
++        "components": {},
++        "kerning": {},
++        "corner": False,
++        "vert": False,
++        "brace": [],
++        "palette": {},
++        "smart": set(),
++        "export": {},
++    }
++
++
++def _glyphname_from_slice(glyph_slice):
++    """Cheap name read for the rare case where the dict would be parsed twice."""
++    match = _GLYPHNAME_HEAD_RE.search(glyph_slice.head_bytes())
++    if match is None:
++        return None
++    raw = match.group(1) if match.group(1) is not None else match.group(2)
++    return raw.decode("utf-8").strip()
++
++
++def load_glyphs_file_pipeline(path):
++    """Load a single-file ``.glyphs`` without building the glyph tree.
++
++    Same contract as :func:`load_glyphspackage_pipeline`: returns
++    ``(font, glyph_index, meta)`` where ``glyph_index`` is
++    ``[(glyphname, GlyphSlice)]`` in source order. Only the header is parsed
++    as a document; every glyph is scanned as a byte range, parsed once for its
++    scalar metadata, then released.
++    """
++    path = Path(path)
++    open_paren, close_paren, ranges = _scan_glyph_array(path)
++    font, _parser = _read_glyphs_header(path, open_paren, close_paren)
++    meta = _empty_meta()
++
++    glyph_index = []
++    for start, end in ranges:
++        glyph_slice = GlyphSlice(path, start, end)
++        d = glyph_slice.read_dict()
++        name = _record_glyph_meta(d, meta)
++        del d
++        if name is None:
++            raise ValueError(f"{path.name} 的区间 {start}:{end} 缺少 glyphname")
++        glyph_index.append((name, glyph_slice))
++    return font, glyph_index, meta
++
++
++# --- end local patch (single-file streaming) ------------------------------
 +
 +
 +def load_glyphspackage_pipeline(package_dir):
@@ -144,63 +430,12 @@ index bea6e754..477ec40f 100644
 +        return (order_index.get(name, len(order_index)), name)
 +
 +    glyph_index = []
-+    meta = {
-+        "components": {},
-+        "kerning": {},
-+        "corner": False,
-+        "vert": False,
-+        "brace": [],
-+        "palette": {},
-+        "smart": set(),
-+        "export": {},
-+    }
++    meta = _empty_meta()
 +    for glyphfile in sorted((package / "glyphs").glob("*.glyph"), key=sort_key):
 +        with open(glyphfile, "r", encoding="utf-8") as fh:
 +            d = openstep_plist.load(fh, use_numbers=True)
-+        name = d.get("glyphname")
-+        glyph_index.append((name, glyphfile))
-+        meta["export"][name] = bool(d.get("export", True))
-+        if d.get("smartComponentAxes"):
-+            meta["smart"].add(name)
-+        kern = {}
-+        for attr in ("leftKerningGroup", "rightKerningGroup"):
-+            v = d.get(attr)
-+            if v:
-+                kern[attr] = v
-+        meta["kerning"][name] = kern
-+        comps = []
-+        for layer in d.get("layers", []) or []:
-+            layer_id = layer.get("layerId")
-+            master_id = layer.get("associatedMasterId") or layer_id
-+            attrs = layer.get("attributes") or {}
-+            is_master = master_id == layer_id
-+            is_bracket = "axisRules" in attrs
-+            is_brace = "coordinates" in attrs
-+            if not (is_master or is_bracket or is_brace):
-+                continue
-+            for shape in layer.get("shapes", []) or []:
-+                ref = shape.get("ref")
-+                if ref:
-+                    comps.append(ref)
-+            if any(
-+                (h.get("type") or "").upper() == "CORNER"
-+                for h in layer.get("hints", []) or []
-+            ):
-+                meta["corner"] = True
-+            if layer.get("vertWidth") is not None or layer.get("vertOrigin") is not None:
-+                meta["vert"] = True
-+            if is_brace:
-+                coords_raw = attrs["coordinates"]
-+                coords = tuple(float(v) for v in coords_raw)
-+                layer_name = "{%s}" % ", ".join(str(v) for v in coords_raw)
-+                meta["brace"].append((name, layer_name, master_id, coords))
-+            if "colorPalette" in attrs:
-+                idx = attrs["colorPalette"]
-+                idx = 0xFFFF if idx == "*" else int(idx)
-+                meta["palette"].setdefault(name, {}).setdefault(master_id, []).append(
-+                    idx
-+                )
-+        meta["components"][name] = comps
++        _record_glyph_meta(d, meta)
++        glyph_index.append((d.get("glyphname"), glyphfile))
 +        del d
 +    return font, glyph_index, meta
 +
@@ -211,7 +446,7 @@ index bea6e754..477ec40f 100644
  def load(file_or_path, font=None):
      """Read a .glyphs file. 'file_or_path' should be a (readable) file
      object, a file name, or in the case of a .glyphspackage file, a
-@@ -152,7 +347,8 @@ def load(file_or_path, font=None):
+@@ -152,7 +582,8 @@ def load(file_or_path, font=None):
      if hasattr(file_or_path, "read"):
          data = openstep_plist.load(file_or_path, use_numbers=True)
      elif os.path.isdir(file_or_path):

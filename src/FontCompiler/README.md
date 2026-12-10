@@ -13,7 +13,7 @@
 
 ## 流程
 
-1. **阶段一（source_glyphs.py）**：`Glyphs -> UFO`，在**独立子进程**执行（`build_master_ufos_isolated`，直接调用 fontmake 的 `FontProject.build_master_ufos`）。产物落在 `work/masters`，并用 `masters.json` 记录，源文件未变化时复用。子进程退出即释放 GSFont / 全部 UFO 对象，使 glyphsLib 的峰值与轮廓编译进程隔离；子进程峰值单独回报。对 `.glyphspackage`，流式加载由**本项目追踪的上游 patch** 提供（见下节），逐个 `.glyph` 解析并转成 `GSGlyph`，避免 `glyphsLib.load` 先把 13,922 个中间 dict 全部驻留再一次性构造对象树。保存流程（designspace 先写、UFO 后写、`minimal=True`、`generate_GDEF=True`、`store_editor_state=False`、`ufo_structure=package`）保持 fontmake 原实现不变。
+1. **阶段一（source_glyphs.py）**：`Glyphs -> UFO`，在**独立子进程**执行（`build_master_ufos_isolated`，直接调用 fontmake 的 `FontProject.build_master_ufos`）。产物落在 `work/masters`，并用 `masters.json` 记录，源文件未变化时复用。子进程退出即释放 GSFont / 全部 UFO 对象，使 glyphsLib 的峰值与轮廓编译进程隔离；子进程峰值单独回报。流式加载由**本项目追踪的上游 patch** 提供（见下节），两种源格式都覆盖：`.glyphspackage` 逐个 `.glyph` 解析，单个 `.glyphs` 先在 4 MB 窗口内切出 `glyphs` 数组里每个字形的字节区间，再逐段解析并转成 `GSGlyph`——两者都不让 `glyphsLib.load` 先把上万个中间 dict 全部驻留再一次性构造对象树。保存流程（designspace 先写、UFO 后写、`minimal=True`、`generate_GDEF=True`、`store_editor_state=False`、`ufo_structure=package`）保持 fontmake 原实现不变。
 2. **阶段二 a（skeleton.py）**：构造「全字形、空轮廓」的轻量 UFO，编译字体骨架，一次得到字形顺序、`hmtx`、`cmap`、`name`、`OS/2`、`post`、GSUB/GPOS、kerning。
 3. **阶段二 b（outlines.py）**：按 `--batch-size` 分批，每批新开惰性 UFO，只加载「本批 + 组件闭包」，跑 `TTFPreProcessor.process()` 与 `OutlineTTFCompiler.compile()`，把本批 `glyf` 写回骨架后立即释放。
 4. **收尾（pipeline.py）**：`maxp.recalc` 重算字体包围盒与 maxp 指标；按最终轮廓重算 `hmtx` 左侧边距与 `hhea` 侧边距统计（骨架阶段的空字形会让 lsb 停留在 0）；最后统一做一次 production name 重命名，写临时文件后 `os.replace` 原子落盘。
@@ -106,6 +106,15 @@ python src/FulinScriptKai/build.py \
 | 流式加载 + 流式 UFO 物化 | **约 1127 MB** | 257 MB |
 | 复用已生成 UFO（batch=500） | — | 253 MB |
 
+单文件 `.glyphs` 的收益更极端（Gowun Batang 源，12,585 字形 / 25,170 图层 / 5,091,763 个节点、114 MB 单文件，双 master）：
+
+| 场景 | Glyphs→UFO 子进程 | 整链耗时 |
+| --- | --- | --- |
+| 整树解析（`glyphsLib.load` 全篇 OpenStep plist） | 2615 MB | 803 s |
+| 字节区间流式加载 + 流式 UFO 物化 | **147 MB** | 734 s |
+
+原因是双 master 的整树解析要同时驻留 2 × 12,585 个图层对象；流式路径按 `<master_id>` 分目录边转边落盘，驻留只与单个字形相关，峰值基本等于「文件窗口 + 一个 GSFont 外壳」。
+
 拆解：原始 `glyphsLib.load` 单独就把工作集推到 1461 MB，因为它先把全部 `.glyph` 解析成 dict 列表、再一次性构造 GSGlyph 对象树，两套数据同时驻留；流式加载把这一步降到约 1072 MB。进一步把 UFO 物化流式化后，ufoLib2 字形对象转换完即落盘并驱逐，子进程峰值再降约 325 MB；剩余驻留主要是 GSFont 对象树（约 677 MB，转换过程中被 glyphsLib 反复需要），这是最后一层固有开销。
 
 结论：调小 `batch_size` 只会增加批数、拉长耗时，不会降低这一峰值；真正有效的是流式加载和把阶段一隔离到子进程。
@@ -115,8 +124,8 @@ python src/FulinScriptKai/build.py \
 第三方库不 fork、也不把改动提交到子模块，而是以 patch 文件随本项目追踪：
 
 - patch 存放于 `src/FontCompiler/patches/`，当前有四个：
-  - `glyphsLib-streaming-package-load.patch`：让 `glyphsLib.load()` 对 `.glyphspackage` 逐字形流式解析，修复约 320 MB 的中间 dict 峰值；输出字形顺序与内容与原实现一致。
-  - `glyphsLib-streaming-ufo-write.patch`：`to_designspace(..., stream_ufo_dir=...)` 流式 UFO 物化——每个字形转换完立即用 fontTools `GlyphSet.writeGlyph` 落盘并从内存驱逐（置 `_GLYPH_NOT_LOADED`），GDEF 分类改用转换期收集的轻量元数据；仅支持 minimal=True、单 master、无 brace/bracket/color 层的字体，否则抛 `NotImplementedError`。
+  - `glyphsLib-streaming-package-load.patch`：在 `parser.py` 中加两条流式加载路径。① `load_glyphspackage_pipeline()`：对 `.glyphspackage` 逐字形流式解析，修复约 320 MB 的中间 dict 峰值；② `load_glyphs_file_pipeline()`：对单个 `.glyphs` 用 4 MB 窗口扫 `{}();"` 与转义切出 `glyphs = ( )` 里每个字形的字节区间（`GlyphSlice`），把数组挖空后交给 `openstep_plist` 得字体外壳，再逐段解析字形并同步抽 meta（组件/brace/color/smart/export/vert/corner）。两者字形顺序与内容均与原实现一致，且 `parse_glyph_file()` 同时接受 `GSGlyph` 与 `GlyphSlice`。
+  - `glyphsLib-streaming-ufo-write.patch`：`to_designspace(..., stream_ufo_dir=...)` 流式 UFO 物化——每个字形转换完立即用 fontTools `GlyphSet.writeGlyph` 落盘并从内存驱逐（置 `_GLYPH_NOT_LOADED`），GDEF 分类改用转换期收集的轻量元数据。`mark_empty_master_glyphs()` 需要读已驱逐的字形，故流式模式下改为在该字形唯一一次完整驻留的时机（`_stream_write_glyph`）就地判定"非默认 master 里画空"的 sparse 标记，因此**多 master 可用**；仍要求 minimal=True、无 brace/bracket/color 层，否则抛 `NotImplementedError`。
   - `glyphsLib-streaming-pipeline.patch`：把 `stream_ufo_dir / stream_glyph_index / stream_glyph_meta` 贯通 `to_designspace` 的 builder 管线（font/features/groups/components 等），使各构建阶段都能读到流式元数据。
   - `fontmake-streaming-ufo-save.patch`：`build_master_ufos(..., stream_ufo_dir=...)` 接入流式物化；`save_ufo_as` 对已流式落盘的 UFO 改为原地保存剩余字体级数据后整体移动到最终路径，避免重写已落盘的 glif。
 - `src/FontCompiler/patch_utils.py` 在构建前用 `git apply` 幂等应用 patch 到 `external/glyphsLib` 与 `external/fontmake` 工作树；`git apply --reverse --check` 成功即视为已应用，重复运行不会叠加。`apply_patches(require=True)` 供 CI 使用（子模块或 patch 缺失直接报错），`verify_patches()` 只读校验、不应用。

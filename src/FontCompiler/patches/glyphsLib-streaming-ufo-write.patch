@@ -1,5 +1,5 @@
 diff --git a/Lib/glyphsLib/builder/builders.py b/Lib/glyphsLib/builder/builders.py
-index a3c1695a..ec7b9fcb 100644
+index a3c1695a..dc88c64e 100644
 --- a/Lib/glyphsLib/builder/builders.py
 +++ b/Lib/glyphsLib/builder/builders.py
 @@ -15,6 +15,7 @@
@@ -179,7 +179,7 @@ index a3c1695a..ec7b9fcb 100644
  
          # And sublayers (brace, bracket, ...) second.
          for glyph, layer in supplementary_layer_data:
-@@ -359,10 +431,171 @@ class UFOBuilder(LoggerMixin):
+@@ -359,10 +431,189 @@ class UFOBuilder(LoggerMixin):
                      )
                  continue
              else:
@@ -242,7 +242,25 @@ index a3c1695a..ec7b9fcb 100644
 +            self._stream_glyph_sets[master_id] = staged
 +        glyph_set, _, _ = staged
 +
++        # font-fulin patch: streaming equivalent of mark_empty_master_glyphs().
++        # This is the only moment the glyph is fully observed (all its master
++        # layers are in memory), so the "empty but not sparse" flag has to be
++        # decided here.
++        sparse_flag = None
++        default_master = get_regular_master(self.font)
++        if default_master is not None and master_id != default_master.id:
++            default_layer = glyph.layers[default_master.id]
++            if (
++                default_layer is not None
++                and not layer.paths
++                and not layer.components
++                and (default_layer.paths or default_layer.components)
++            ):
++                sparse_flag = UFO2FT_EMPTY_NOT_SPARSE_KEY
++
 +        _prune_object_libs(ufo_glyph.lib, _fetch_glyph_identifiers(ufo_glyph))
++        if sparse_flag is not None:
++            ufo_glyph.lib[sparse_flag] = True
 +        glyph_set.writeGlyph(
 +            ufo_glyph.name, glyphObject=ufo_glyph, drawPointsFunc=ufo_glyph.drawPoints
 +        )
@@ -351,7 +369,20 @@ index a3c1695a..ec7b9fcb 100644
      @property
      def designspace(self):
          """Get a designspace Document instance that links the masters together
-@@ -807,3 +1040,122 @@ def _sorted_backgrounds_last(ufo_layers):
+@@ -381,7 +632,11 @@ class UFOBuilder(LoggerMixin):
+         if self.bracket_layers:
+             self.to_designspace_bracket_layers()  # .bracket_layers
+ 
+-        self.mark_empty_master_glyphs()
++        # font-fulin patch: in streaming mode the glyphs are on disk and evicted,
++        # so mark_empty_master_glyphs() cannot read them; the same decision is
++        # taken per glyph in _stream_write_glyph() instead.
++        if self._stream_ufo_dir is None:
++            self.mark_empty_master_glyphs()
+         self.to_designspace_stat()  # .axisLabels
+ 
+         # append base style shared by all masters to designspace file name
+@@ -807,3 +1062,122 @@ def _sorted_backgrounds_last(ufo_layers):
      return sorted(
          ufo_layers, key=lambda layer: 1 if layer.name.endswith(".background") else 0
      )

@@ -1,5 +1,5 @@
 diff --git a/Lib/fontmake/font_project.py b/Lib/fontmake/font_project.py
-index b4ca4f6..11c42ca 100644
+index b4ca4f6..f606279 100644
 --- a/Lib/fontmake/font_project.py
 +++ b/Lib/fontmake/font_project.py
 @@ -260,9 +260,30 @@ class FontProject:
@@ -42,7 +42,7 @@ index b4ca4f6..11c42ca 100644
      ):
          """Build UFOs and designspace from Glyphs source."""
          import glyphsLib
-@@ -324,10 +346,33 @@ class FontProject:
+@@ -324,10 +346,43 @@ class FontProject:
                  glyphs_path,
              ) from e
  
@@ -62,11 +62,21 @@ index b4ca4f6..11c42ca 100644
 +        if stream_root is not None:
 +            # font-fulin patch: pipeline mode — load only the font shell plus
 +            # scalar metadata; glyphs are built on demand during conversion.
-+            from glyphsLib.parser import load_glyphspackage_pipeline
++            # A package provides one .glyph file per glyph; a single .glyphs
++            # file provides one byte range per glyph (same contract).
++            from glyphsLib.parser import (
++                load_glyphs_file_pipeline,
++                load_glyphspackage_pipeline,
++            )
 +
++            load_pipeline = (
++                load_glyphspackage_pipeline
++                if os.path.isdir(glyphs_path)
++                else load_glyphs_file_pipeline
++            )
 +            try:
-+                font, stream_glyph_index, stream_glyph_meta = (
-+                    load_glyphspackage_pipeline(glyphs_path)
++                font, stream_glyph_index, stream_glyph_meta = load_pipeline(
++                    glyphs_path
 +                )
 +            except Exception as e:
 +                raise FontmakeError(
@@ -80,7 +90,7 @@ index b4ca4f6..11c42ca 100644
  
          designspace = glyphsLib.to_designspace(
              font,
-@@ -339,11 +384,15 @@ class FontProject:
+@@ -339,11 +394,15 @@ class FontProject:
              store_editor_state=False,
              minimal=True,
              glyph_data=glyph_data,
@@ -96,7 +106,7 @@ index b4ca4f6..11c42ca 100644
          for source in designspace.sources:
              ufo_path = self._fix_ufo_path(
                  os.path.join(master_dir, source.filename), ufo_structure
-@@ -373,7 +422,16 @@ class FontProject:
+@@ -373,7 +432,16 @@ class FontProject:
          if save_ufos:
              for ufo_path, ufo in masters.items():
                  logger.info("Saving %s", ufo_path)

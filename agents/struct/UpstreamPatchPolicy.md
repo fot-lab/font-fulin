@@ -31,4 +31,6 @@
 
 ## 已有 patch
 
-- `glyphsLib-streaming-package-load.patch`：修改 `glyphsLib/parser.py` 的 `load()`，对 `.glyphspackage` 目录逐个 `.glyph` 解析并转成 `GSGlyph` 后立即释放 dict，避免原始实现先把 13,922 个 dict 全部驻留。实测单这一步工作集 1461 MB 降到 1072 MB。
+- `glyphsLib-streaming-package-load.patch`：修改 `glyphsLib/parser.py` 的加载层。
+  - `.glyphspackage`：逐个 `.glyph` 解析并转成 `GSGlyph` 后立即释放 dict，避免原始实现先把 13,922 个 dict 全部驻留。实测单这一步工作集 1461 MB 降到 1072 MB。
+  - 单文件 `.glyphs`：`openstep_plist` 没有增量接口，改在字节层解决——4 MB 窗口内用正则跳分隔符、配一个跨块字符串/转义状态机，切出 `glyphs = ( … )` 里每个字形的 `GlyphSlice(start, end)`；把该数组挖空成 `glyphs = ()` 后交给原解析器只构造字体外壳（familyName/upem/master id/features/instances），字形则逐段解析，meta（组件、export、vert、corner）在解析同时抽出。Gowun Batang 12,585 字形 / 双 master / 114 MB：整树解析 2615 MB → 147 MB，扫描 8.9 s。

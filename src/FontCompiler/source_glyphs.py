@@ -48,8 +48,14 @@ def build_master_ufos(
     FontProject = import_font_project()
     project = FontProject()
     log = logging.getLogger(__name__)
-    # 流式物化只实现了 .glyphspackage（逐文件解析）；单文件 .glyphs 走全量路径。
-    stream_dir = str(master_dir) if glyphs_path.is_dir() else None
+    # 流式物化对两种源都适用：包逐 `.glyph` 文件、单文件 `.glyphs` 逐字节区间。
+    # 遇到不支持的图层结构（brace/bracket/color/smart）由下面的回退处理。
+    stream_dir = str(master_dir)
+    log.info(
+        "流式加载 %s（%s）",
+        glyphs_path.name,
+        "包结构，逐 .glyph" if glyphs_path.is_dir() else "单文件，逐字节区间",
+    )
     try:
         designspace = project.build_master_ufos(
             str(glyphs_path),
@@ -61,8 +67,8 @@ def build_master_ufos(
             stream_ufo_dir=stream_dir,
         )
     except NotImplementedError as exc:
-        # 流式物化仅支持单 master、无 brace/bracket/color 层的字体；
-        # 遇到不支持的结构自动回退到全量路径（子进程峰值会更高，但正确）。
+        # 流式物化不支持 brace/bracket/color 图层与 smart 组件；
+        # 遇到这类结构自动回退到全量路径（子进程峰值会更高，但正确）。
         log.warning("流式 UFO 物化不支持该字体（%s），回退到全量路径", exc)
         shutil.rmtree(master_dir / ".streaming", ignore_errors=True)
         designspace = project.build_master_ufos(
