@@ -95,22 +95,32 @@ jobs:
         run: |
           git submodule update --init --depth 1 -- \
             external/zhuque \
-            external/Gowun-Batang \
-            external/Alegreya \
-            external/LxgwWenKai \
-            external/stixfonts
-          # Gowun-Batang：只取 zip 形式的源码与授权。源码在构建时解压成
-          # GowunBatang.glyphs（114 MB），再从里面编译 Regular 实例，
-          # fonts/ttf 下那份公开成品不进工作区。
-          git -C external/Gowun-Batang sparse-checkout set --no-cone \
+            external/Alegreya
+          # 按需稀疏检出。git submodule init 把 .gitmodules 的相对地址按本仓库
+          # 地址解析后写入 .git/config，这里取该结果作为克隆地址；克隆以
+          # blobless 方式且暂不检出，再按参数给出的非 cone 稀疏路径取 blob
+          # 落到工作区。参数依次为子模块路径与其后若干稀疏路径。
+          checkout_sparse() {
+            local path=$1
+            shift
+            local url
+            git submodule init -- "$path"
+            url="$(git config --get "submodule.$path.url")"
+            git clone --depth 1 --filter=blob:none --no-checkout -- \
+              "$url" "$path"
+            git -C "$path" sparse-checkout set --no-cone "$@"
+            git -C "$path" read-tree -mu HEAD
+          }
+          # Gowun-Batang：取 zip 形式的源码与授权原文。构建时把它解压成
+          # GowunBatang.glyphs（114 MB），再从里面编译 Regular 实例。
+          checkout_sparse external/Gowun-Batang \
             '/sources/GowunBatang.zip' '/OFL.txt'
-          # LXGW WenKai：制表符来源，只要 Regular 那一份 TTF 与授权原文，
-          # 其余字重/源码/历史文档都不进工作区。
-          git -C external/LxgwWenKai sparse-checkout set --no-cone \
+          # LXGW WenKai：制表符来源，取 Regular 那一份 TTF 与授权原文。
+          checkout_sparse external/LxgwWenKai \
             '/fonts/TTF/LXGWWenKai-Regular.ttf' '/OFL.txt'
-          # STIX Two Math：数学运算符区取 UFO 源码与授权原文，构建时由它编出
-          # STIXTwoMath.ttf。
-          git -C external/stixfonts sparse-checkout set --no-cone \
+          # STIX Two Math：发射符号来源，取 UFO 源码与授权原文，构建时由它
+          # 编出 STIXTwoMath.ttf。整棵树约 109 MB，UFO 与授权计十来个 MB。
+          checkout_sparse external/stixfonts \
             '/source/STIXTwoMath.ufo/' '/OFL.txt'
           test -d external/zhuque/src/ZhuqueFangsong.glyphspackage
           test -f external/Gowun-Batang/sources/GowunBatang.zip
