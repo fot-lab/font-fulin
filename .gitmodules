@@ -38,3 +38,9 @@
 	path = external/simonetta
 	url = ../simonetta.git
 	shallow = true
+[submodule "external/plex"]
+	path = external/plex
+	url = ../../IBM/plex
+	shallow = true
+	sparseCheckout = true
+	sparseCheckoutCone = false
