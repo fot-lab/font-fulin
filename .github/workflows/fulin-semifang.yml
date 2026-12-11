@@ -136,7 +136,7 @@ jobs:
             --gowun-source external/Gowun-Batang/sources/GowunBatang.zip \
             --gowun-instance Regular \
             --chillkai-gentium-numath external/Chillkai-release/ChillKai/ChillKai.ttf \
-            --chillkai-gentium-symtab external/Chillkai-release/ChillKai/ChillKai.ttf \
+            --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
             --work-root build \
             --batch-size 500 \
             --output-dir dist \
@@ -199,9 +199,9 @@ jobs:
           donor_cmap = donor.getBestCmap()
           glyf, hmtx = font["glyf"], font["hmtx"]
 
-          # 制表符整区已由 --chillkai-gentium-symtab 换成 ChillKai 并按 em 框重定位，
+          # 制表符整区已由 --lxgw-symtab 换成 LXGW WenKai 并按 em 框对齐，
           # 不再走 Gowun 那套换算，因此从「必须来自 Gowun」的集合里剔除，另设 1 em 门禁。
-          symtab_lo, symtab_hi = sf.CHILLKAI_SYMTAB_RANGE
+          symtab_lo, symtab_hi = sf.SYMTAB_RANGE
           adopted = sorted(
               cp
               for cp in donor_cmap

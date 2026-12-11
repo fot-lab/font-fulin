@@ -36,7 +36,7 @@ import statistics
 import sys
 import time
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Sequence
 
 from fontTools.ttLib import TTFont
 from fontTools.misc.transform import Transform
@@ -64,9 +64,56 @@ DEFAULT_SIMONETTA = REPO_ROOT / "external" / "simonetta" / "Simonetta-Regular.tt
 DEFAULT_CHILLKAI = REPO_ROOT / "external" / "Chillkai-release" / "ChillKai" / "ChillKai.ttf"
 CHILLKAI_DIGIT_RANGES = ((0x2488, 0x249B), (0x24F5, 0x24FE))
 CHILLKAI_MATH_RANGE = (0x2200, 0x22FF)
-# 制表符整区改用 ChillKai（不再用 Gowun 的）：制表符必须 1 em 一格、线到边界才不断线，
-# ChillKai 的原格子正好 1000 高，只需按 em 框重定位。落位数值见 symtab.py。
-CHILLKAI_SYMTAB_RANGE = (0x2500, 0x257F)
+# 制表符整区 U+2500–257F 从 LXGW WenKai 引入（不取 Gowun，也不取 ChillKai）：Gowun 的
+# 格子 942 见方、1 em 下会断；ChillKai 的制表符是从全字库正楷体整区搬来的，其中若干字
+# （如 ╴）本身画错，任何对齐/归一都救不回来。LXGW WenKai 的 128 格按 1000 见方自己画，
+# 只做一次 em 对齐就能直接拼成表。构建时逐码位现取，默认开启。
+SYMTAB_RANGE = (0x2500, 0x257F)
+CHILLKAI_COPYRIGHT = "Copyright (c) 2018-2022 ChillType (ChillKai)."
+
+
+class SymtabImport(NamedTuple):
+    """制表符的来源，以及开发时定死的 em 对齐参数。
+
+    这些数值是量完源字体、量完成品 em 框之后写下来的定值：构建时只读取并执行这一次
+    变换，不重新推导。源字体换版时（upem 变了）才需要重新定值。
+    """
+
+    path: Path
+    label: str
+    upem: int
+    """源字体 upem，构建时仅用于确认源文件没被换过。"""
+    scale: float
+    """单位换算系数（成品 upem / 源 upem），em 换 em，不是缩放。两边同为 1000 时为 1。"""
+    dy: float
+    """em 框中心对齐量（成品 em 中心 − 源 em 中心）；x 已对齐，故不设 dx。"""
+    copyright: str
+    """该来源的版权行，启用时前置到 name ID 0。"""
+
+
+# LXGW WenKai：upem 1000、OS/2 em 框 −120…880（中心 380）；成品 −150…850（中心 350），
+# 且 128 格的墨迹正好落在 0…1000 × −120…880，所以只差 dy = −30，无需单位换算。
+LXGW_SYMTAB = SymtabImport(
+    path=REPO_ROOT / "external" / "LxgwWenKai" / "fonts" / "TTF" / "LXGWWenKai-Regular.ttf",
+    label="LXGW WenKai",
+    upem=1000,
+    scale=1.0,
+    dy=-30.0,
+    copyright=(
+        "Copyright 2021-2026 LXGW; Copyright 2020 The Klee Project Authors."
+    ),
+)
+
+# ChillKai：默认关闭，仅作对照。它的 em 框中心 308，故 dy = +42；但它的格子实测 998 见方
+# 且与 em 框不同心，只做 em 对齐拼不成表——这正是改投 LXGW 的原因。
+CHILLKAI_SYMTAB = SymtabImport(
+    path=REPO_ROOT / "external" / "Chillkai-release" / "ChillKai" / "ChillKai.ttf",
+    label="ChillKai（legacy，默认关闭）",
+    upem=1000,
+    scale=1.0,
+    dy=42.0,
+    copyright=CHILLKAI_COPYRIGHT,
+)
 STYLE = "Regular"
 DIGIT_NAMES = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
@@ -106,6 +153,17 @@ HAN_ANCHOR_RANGES = (
     (0xFF20, 0xFF20),  # ＠
     (0xFF3B, 0xFF3D),  # ［＼］
     (0xFF5B, 0xFF5E),  # ｛｜｝～
+)
+
+# 基础字母套系必须同源。西里尔与希腊的基础字母是 zhuque 自己的设计，只是用拉丁字形
+# 拼的复合字（А←A、Р←P、Α←A、Β←B…）；供体一旦顶掉这些拉丁字形，它们就被动变成
+# Gowun 的笔画，与同族里自绘的字母（Б Д Ж、Γ Δ Λ Σ…）直接撕裂成两种字。所以换供体
+# 之前先把这些码位的复合字就地展平，锁住 zhuque 的轮廓。
+# 附标不在此列：拉丁的基字母本来就归 Gowun，附标用哪一套都不破坏「基础字母同源」。
+FREEZE_RANGES = (
+    (0x0370, 0x03FF),  # 希腊字母与 tonos 形式
+    (0x0400, 0x052F),  # 西里尔字母与补充
+    (0x1F00, 0x1FFF),  # 希腊扩展（多调）
 )
 
 # 韩文字面高度相对汉字体高的上限：缩放后韩文体高 = 该系数 × 汉字体高，不超过 0.99。
@@ -160,7 +218,6 @@ COPYRIGHT = (
 SIMONETTA_COPYRIGHT = (
     "Copyright 2011 BrownFox (www.brownfox.org), with Reserved Font Name \"Simonetta\";"
 )
-CHILLKAI_COPYRIGHT = "Copyright (c) 2018-2022 ChillType (ChillKai)."
 LICENSE_TEXT = (
     "This Font Software is licensed under the SIL Open Font License, "
     "Version 1.1. This license is available with a FAQ at: "
@@ -487,6 +544,62 @@ def _flat_glyph(donor_set, name: str, transform: Transform):
     return pen.glyph()
 
 
+def _component_roots(glyph, glyf, seen: set[str] | None = None) -> set[str]:
+    """Return the simple-outline names ``glyph`` eventually draws from."""
+    if not glyph.isComposite():
+        return set()
+    seen = seen if seen is not None else set()
+    out: set[str] = set()
+    for component in glyph.components:
+        name = component.glyphName
+        if name in seen:
+            continue
+        seen.add(name)
+        child = glyf[name]
+        out |= {name} if not child.isComposite() else _component_roots(child, glyf, seen)
+    return out
+
+
+def freeze_own_script_composites(
+    font: TTFont, replaced: set[str], logger: logging.Logger
+) -> int:
+    """Flatten own-script base letters before the donor replaces their parts.
+
+    Zhuque composes Cyrillic and Greek letters out of Latin glyphs, so replacing
+    those Latin glyphs (with Gowun's outlines) silently restyles the composite
+    letters as well. Base letters of a script have to stay one design, so every
+    composite in :data:`FREEZE_RANGES` that draws on a to-be-replaced glyph is
+    expanded in place first; afterwards the component swap cannot reach it.
+
+    Returns the number of flattened glyphs.
+    """
+    glyf = font["glyf"]
+    glyph_set = font.getGlyphSet()
+    frozen = 0
+    for cp, name in font.getBestCmap().items():
+        if not any(lo <= cp <= hi for lo, hi in FREEZE_RANGES):
+            continue
+        if name in replaced:
+            continue  # 这个码位本身就走供体，无需冻结
+        glyph = glyf[name]
+        if not glyph.isComposite():
+            continue
+        if not _component_roots(glyph, glyf) & replaced:
+            continue
+        # ``Glyph.expand`` 只解码惰性数据、不展平组件，这里按画笔真正展开。
+        recorder = DecomposingRecordingPen(glyph_set)
+        glyph_set[name].draw(recorder)
+        pen = TTGlyphPen(None)
+        recorder.replay(pen)
+        flattened = pen.glyph()
+        flattened.recalcBounds(glyf)
+        glyf.glyphs[name] = flattened
+        frozen += 1
+    if frozen:
+        logger.info("自有文字基础字母冻结：展平 %d 个复合字（锁住 zhuque 轮廓）", frozen)
+    return frozen
+
+
 def _body_median(font: TTFont, predicate) -> tuple[float, float]:
     """Return the median (yMax, yMin) of non-empty glyphs matching ``predicate``."""
     glyf = font["glyf"]
@@ -709,6 +822,11 @@ def apply_donor_transform(
         glyf = font["glyf"]
         hmtx = font["hmtx"]
         merged_cmap = font.getBestCmap()
+
+        # 供体将要顶掉的字形名：西里尔/希腊的基础字母引用了它们，必须先冻结。
+        replaced = {merged_cmap[cp] for cp in donor_cmap if cp in merged_cmap}
+        replaced |= {merged_cmap[cp] for cp in adopted_codepoints if cp in merged_cmap}
+        freeze_own_script_composites(font, replaced, logger)
 
         def redraw(codepoints: list[int], transform: Transform) -> int:
             drawn = 0
@@ -946,16 +1064,17 @@ def _append_outline(
     advance: int,
     order: list[str],
     taken: set[str],
+    suffix_tag: str = ".chillkai",
 ) -> str:
     """Install a finished TTGlyph as a new glyph and point ``cp`` at it."""
     glyf = font["glyf"]
     hmtx = font["hmtx"]
     glyph.recalcBounds(glyf)
-    name = f"uni{cp:04X}.chillkai"
+    name = f"uni{cp:04X}{suffix_tag}"
     suffix = 1
     while name in taken:
         suffix += 1
-        name = f"uni{cp:04X}.chillkai{suffix}"
+        name = f"uni{cp:04X}{suffix_tag}{suffix}"
     taken.add(name)
     order.append(name)
     glyf.glyphs[name] = glyph
@@ -984,100 +1103,90 @@ def _append_chillkai_glyph(
     return _append_outline(font, glyph, cp, advance, order, taken)
 
 
-def apply_chillkai_symtab(
-    font: TTFont, source_path: Path, logger: logging.Logger
+def apply_symtab(
+    font: TTFont, source: "SymtabImport", logger: logging.Logger
 ) -> list[int]:
-    """Replace the entire box-drawing block (U+2500–257F) with ChillKai's.
+    """Take the whole box-drawing block (U+2500–257F) from ``source``, em-aligned.
 
-    Gowun's boxes are 942 wide with a 942-tall cell, so they cannot tile on a
-    1 em grid: at 1 em advance a table shows a 58-unit gap between rows and
-    columns. ChillKai's boxes are already 1 em wide with a 1000-tall cell, so
-    the whole block is taken from ChillKai and relocated onto the font's own em
-    box. The relocation is a per-glyph lookup table, not one shared transform:
+    LXGW WenKai draws these 128 cells on a 1000-unit grid with a 1000-tall cell,
+    so the block only needs its em frame moved onto the font's own em frame.
 
-    * **统一缩放 1.000** —— 128 个字共用一个放大率；细线格子 998×998（``┼``）
-      与粗线/双线 1000×1000（``╋`` / ``╬``）的两单位差交给下面的裁剪补平。
-      ``╼ ╾ ╽ ╿ ┍ ┎`` 这类字是从细、粗两根基笔拼出来的，出发点只有一个放大率，
-      拼出来的粗细过渡才在正中，不会一边多出半个单位；
-    * **带心对齐 500** —— 每条横带的 y 中心、每条竖带的 x 中心都落到格子正中。
-      粗细线要互相接住，对中心比对外框可靠：``━`` 的横带比粗线转角高 11.5，
-      靠自己的 dy 补回来，接起来才没有台阶；
-    * **统一裁剪 996** —— 对齐后墨迹最多外溢 2.0 单位（转角长臂、``╶ ╺`` 外端），
-      统一裁掉 ``[2, 998]`` 以外再等比放大回 1000，档位只有一个；
-    * **贴边外扩 10** —— 贴住 em 框四边的墨迹再外推 10 单位，相邻字互相压边，
-      避免严格对边时被渲染器各收半个像素而裂缝（只加长不加粗，中心不动）；
-    * **笔画截面归一** —— 源里细线有两套模数：纯细线 30.2/32.2，而粗细混线型的
-      细臂、``╴╵╶╷`` 半格按 40 模数画（横 41.2、竖 40.2）。不归一的话 ``─┞─``
-      那一格的横线会比左右两格厚 11 单位，就是肉眼可见的转角台阶。
-      ``symtab._normalize()`` 把这些细臂削回细线模数、双条对齐到位，削量关于带心
-      对称，所以削完仍对 350 / 500；``═`` 另行重画成标准双线截面。
+    对齐量（``scale`` / ``dy``）是开发时量好写进 :data:`LXGW_SYMTAB` 的定值：**构建时
+    只读取参数、执行一次平移换算**，不再从两个字体的 OS/2 现推。在这里重算一遍只会把
+    「一次定值」变成「每次构建重新解释一遍」，反而多出漂移的机会。
 
-    逐字的 ``(sx, sy, dx, dy)``、裁剪挡位、以及 ``╴`` 等坏字形/混线型半臂的拼法
-    全在 :mod:`symtab` 里，是量好的定值；这里只查表，不再拟合。个别字确有例外时
-    走 ``symtab.SCALE_OVERRIDES``，不改主表。
+    Each cell is transplanted exactly as drawn, moved only by that em-frame
+    offset; every other property comes from the source design. If a cell looks
+    wrong, the fix belongs in the source, not here.
 
-    Unlike :func:`apply_chillkai_numath`, this *replaces* what is there: box
+    Unlike :func:`apply_chillkai_numath`, this *replaces* whatever is there: box
     drawing must come from one design or the lines will not join.
 
     Returns the codepoints installed.
     """
-    try:
-        here = str(Path(__file__).resolve().parent)
-        if here not in sys.path:  # 直接跑脚本时 sys.path[0] 已含它，导入时补上
-            sys.path.insert(0, here)
-        import symtab
-    except ImportError as exc:  # skia-pathops 只在开这个开关时才需要
-        raise RuntimeError(
-            "ChillKai 制表符落位需要 skia-pathops（pip install skia-pathops）"
-        ) from exc
+    upem = font["head"].unitsPerEm
+    os2 = font["OS/2"]
 
-    source = TTFont(str(source_path), lazy=True)
+    src = TTFont(str(source.path), lazy=True)
     try:
-        upem_source = source["head"].unitsPerEm
-        upem = font["head"].unitsPerEm
-        if upem_source != upem:
+        src_upem = src["head"].unitsPerEm
+        if src_upem != source.upem:
             raise RuntimeError(
-                f"ChillKai upem {upem_source} 与成品 {upem} 不同，追加前需先换算坐标"
+                f"{source.label} upem {src_upem} 与预置 {source.upem} 不符；"
+                "源字体可能换过版本，scale/dy 需重新定值"
             )
-        if upem != symtab.CELL:
-            raise RuntimeError(
-                f"symtab 的落位表按 {symtab.CELL} em 量得，成品是 {upem} em，需重算"
-            )
-        chill_set = source.getGlyphSet()
-        chill_cmap = source.getBestCmap()
+
+        src_set = src.getGlyphSet()
+        src_cmap = src.getBestCmap()
         merged_cmap = font.getBestCmap()
         order = font.getGlyphOrder()
         taken = set(order)
 
         installed: list[int] = []
+        missing: list[int] = []
         replaced = 0
-        for cp in range(CHILLKAI_SYMTAB_RANGE[0], CHILLKAI_SYMTAB_RANGE[1] + 1):
-            if cp not in chill_cmap:
+        for cp in range(SYMTAB_RANGE[0], SYMTAB_RANGE[1] + 1):
+            donor_name = src_cmap.get(cp)
+            if donor_name is None:
+                missing.append(cp)
                 continue
             if cp in merged_cmap:
                 replaced += 1
-            glyph = symtab.build_glyph(chill_set, chill_cmap, cp)
-            if glyph is None:
-                logger.warning("ChillKai U+%04X 落位后为空，跳过", cp)
-                continue
-            _append_outline(font, glyph, cp, upem, order, taken)
-            merged_cmap[cp] = f"uni{cp:04X}.chillkai"
+            glyph = _flat_glyph(
+                src_set,
+                donor_name,
+                Transform(source.scale, 0, 0, source.scale, 0, source.dy),
+            )
+            name = _append_outline(
+                font, glyph, cp, upem, order, taken, suffix_tag=".symtab"
+            )
+            merged_cmap[cp] = name
             installed.append(cp)
 
         font.setGlyphOrder(order)
         logger.info(
-            "ChillKai 制表符：整区替换 %d 个（其中顶掉 Gowun %d 个）；%s，"
-            "格子落在 %d…%d（1 em），advance 强制 %d",
+            "制表符：从 %s 引入 %d 个（其中顶掉 Gowun %d 个）；"
+            "按预置 em 对齐参数平移（换算 ×%.4f、dy %+.0f），"
+            "advance 强制 %d，格子 %d…%d 共 1 em",
+            source.label,
             len(installed),
             replaced,
-            symtab.describe(),
-            font["OS/2"].sTypoDescender,
-            font["OS/2"].sTypoAscender,
+            source.scale,
+            source.dy,
             upem,
+            os2.sTypoDescender,
+            os2.sTypoAscender,
         )
+        if missing:
+            logger.warning(
+                "%s 缺 %d 个制表符：%s",
+                source.label,
+                len(missing),
+                " ".join(f"U+{cp:04X}" for cp in missing[:12]),
+            )
         return installed
     finally:
-        source.close()
+        src.close()
 
 
 def _collect_donor_codepoints(
@@ -1178,6 +1287,7 @@ def set_metadata(
     revision: float,
     include_simonetta: bool = False,
     include_chillkai: bool = False,
+    extra_copyrights: Sequence[str] = (),
 ) -> None:
     family = "FulinSemiFang"
     style = STYLE
@@ -1186,6 +1296,7 @@ def set_metadata(
         prefixes.append(SIMONETTA_COPYRIGHT)
     if include_chillkai:
         prefixes.append(CHILLKAI_COPYRIGHT)
+    prefixes.extend(extra_copyrights)
     copyright_text = " ".join([*prefixes, COPYRIGHT])
     names = {
         0: copyright_text,
@@ -1223,14 +1334,14 @@ def _finalize_merged(
     adopted_codepoints: list[int] | None = None,
     outline_donor: Path | None = None,
     chillkai_source: Path | None = None,
-    symtab_source: Path | None = None,
+    symtab_source: SymtabImport | None = None,
 ):
     """Build the transform callable passed to ``append_ttf``.
 
     Runs the shared Gowun scale for every adopted glyph, optional Simonetta
-    digits, the optional ChillKai digit/math fill, feature neutralisation,
-    Latin OS/2 metrics, missing-codepoint verification and writes font
-    metadata before save.
+    digits, the optional ChillKai digit/math fill, the box-drawing redraw,
+    feature neutralisation, Latin OS/2 metrics, missing-codepoint verification
+    and writes font metadata before save.
 
     ``outline_donor`` is the *full* Gowun Batang file: codepoints the base
     already carries are never extracted into the donor subset, so their
@@ -1248,8 +1359,8 @@ def _finalize_merged(
             # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字与数学运算符。
             apply_chillkai_numath(font, chillkai_source, logger)
         if symtab_source is not None:
-            # 第三来源：制表符整区换成 ChillKai 并按 em 重定位，才可能不断线。
-            apply_chillkai_symtab(font, symtab_source, logger)
+            # 制表符整区从 LXGW WenKai 引入，只做 em 对齐，不与 Gowun / ChillKai 混用。
+            apply_symtab(font, symtab_source, logger)
         merged_cmap = font.getBestCmap()
         adopted_names = {merged_cmap[cp] for cp in adopted if cp in merged_cmap}
         prune_foreign_substitutions(font, adopted_names, logger)
@@ -1271,7 +1382,8 @@ def _finalize_merged(
             version_text,
             revision,
             digit_source is not None,
-            chillkai_source is not None or symtab_source is not None,
+            chillkai_source is not None,
+            (symtab_source.copyright,) if symtab_source is not None else (),
         )
         logger.info(
             "%s 合并后校验通过：%d 个抽取码位、%d 个采纳码位",
@@ -1394,15 +1506,35 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--chillkai-gentium-symtab",
+        "--lxgw-symtab",
+        dest="lxgw_symtab",
+        type=Path,
+        nargs="?",
+        const=LXGW_SYMTAB.path,
+        default=LXGW_SYMTAB.path,
+        help=(
+            "制表符区 U+2500–257F 从 LXGW WenKai 引入（默认开启）：只做单位换算与"
+            " em 框中心对齐（现为 dy=-30），字形照源设计。裸开关用仓库内"
+            " LXGWWenKai-Regular.ttf，也可显式给路径"
+        ),
+    )
+    parser.add_argument(
+        "--no-lxgw-symtab",
+        dest="lxgw_symtab",
+        action="store_const",
+        const=None,
+        help="不引入制表符（保留 Gowun 的 942 格旧件，1 em 下会断线，仅供对照）",
+    )
+    parser.add_argument(
+        "--chillkai-symtab",
         dest="chillkai_symtab",
         type=Path,
         nargs="?",
-        const=DEFAULT_CHILLKAI,
+        const=CHILLKAI_SYMTAB.path,
+        default=None,
         help=(
-            "制表符区 U+2500–257F 整区改用 ChillKai（不使用 Gowun 的制表符）："
-            "格子按 em 重定位、advance 强制 1000，使相邻格不断线。"
-            "裸开关用仓库内 ChillKai.ttf，也可显式给路径"
+            "legacy：制表符改从 ChillKai 引入（默认关闭，仅作对照）。它的制表符是从"
+            "全字库正楷体整区搬来的，其中若干字本身画错，只做 em 对齐拼不成表"
         ),
     )
     parser.add_argument(
@@ -1489,12 +1621,27 @@ def main(argv: list[str] | None = None) -> int:
         if not chillkai_ttf.is_file():
             raise FileNotFoundError(f"ChillKai TTF not found: {chillkai_ttf}")
         logger.info("启用 ChillKai 补字（带圈带点数字 + 数学运算符缺口）：%s", chillkai_ttf)
-    symtab_ttf = None
-    if args.chillkai_symtab is not None:
-        symtab_ttf = args.chillkai_symtab.resolve()
-        if not symtab_ttf.is_file():
-            raise FileNotFoundError(f"ChillKai TTF not found: {symtab_ttf}")
-        logger.info("启用 ChillKai 制表符（整区替换 U+2500–257F）：%s", symtab_ttf)
+    symtab_source = None
+    if args.lxgw_symtab is not None:
+        path = args.lxgw_symtab.resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"LXGW WenKai TTF not found: {path}")
+        symtab_source = LXGW_SYMTAB._replace(path=path)
+        logger.info(
+            "启用制表符：从 %s 引入 U+2500–257F，只做 em 对齐（dy %+.0f）",
+            path,
+            LXGW_SYMTAB.dy,
+        )
+    elif args.chillkai_symtab is not None:
+        path = args.chillkai_symtab.resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"ChillKai TTF not found: {path}")
+        symtab_source = CHILLKAI_SYMTAB._replace(path=path)
+        logger.warning(
+            "启用 legacy 制表符来源 %s（其字形有错，仅作对照）", path
+        )
+    else:
+        logger.warning("--no-lxgw-symtab：制表符保留 Gowun 的（1 em 下会断线，仅供对照）")
 
     donor_part, codepoints, adopted = _prepare_donor_part(
         donor_ttf, base_path, work_root, args.batch_size, logger
@@ -1522,7 +1669,7 @@ def main(argv: list[str] | None = None) -> int:
             adopted,
             donor_ttf,
             chillkai_ttf,
-            symtab_ttf,
+            symtab_source,
         ),
         logger=logger,
     )
