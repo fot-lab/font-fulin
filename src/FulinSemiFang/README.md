@@ -15,7 +15,7 @@ U+2200–22FF 改由 STIX Two Math 提供，同样从仓库内的 UFO 源码编�
 
 | 内容 | 来源 | 版权 | 许可 |
 | --- | --- | --- | --- |
-| 中文仿宋 + 日文假名 | [Zhuque Fangsong](https://github.com/JadeFoci/zhuque) | Copyright 2023 JadeFoci | SIL OFL 1.1 |
+| 中文仿宋 + 日文假名 | [Zhuque Fangsong](https://github.com/TrionesType/zhuque) | Copyright 2023 JadeFoci | SIL OFL 1.1 |
 | 西文字母、数字、西文标点、全角标点、各类符号 | [Gowun Batang](https://github.com/yangheeryu/Gowun-Batang) | Copyright 2021 The Gowun Batang Project Authors | SIL OFL 1.1 |
 | 韩文 | [Gowun Batang](https://github.com/yangheeryu/Gowun-Batang) | Copyright 2021 The Gowun Batang Project Authors | SIL OFL 1.1 |
 | Gowun 未覆盖的拉丁扩展字母 | Zhuque 内置 [Alegreya](https://github.com/huertatipografica/Alegreya) | Copyright 2011 The Alegreya Project Authors | SIL OFL 1.1 |
