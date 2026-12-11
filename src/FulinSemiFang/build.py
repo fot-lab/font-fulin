@@ -15,15 +15,18 @@ STIX Two Math is compiled from its UFO source with
 block; only U+2202 (∂) stays Gowun's.
 
 Every adopted Gowun glyph rides on one shared conversion, described by
-``(scale, baseline, offset_han, offset_lat)``: ``scale`` comes from the Hangul
-body-height ratio, ``baseline`` is the donor's own measured Latin baseline, and
-the two offsets are where that baseline lands under each anchor -- ``offset_han``
-puts the Hangul bottom on the Han bottom, ``offset_lat`` puts the donor Latin
-baseline on zhuque's own Latin baseline. The raw glyph-space translation is
-``offset - scale * baseline`` per anchor. Only Hangul and the ideographic marks
-in ``HAN_ANCHOR_RANGES`` take the Han anchor; letters, digits, Western
-punctuation and symbols take the Latin anchor (width follows ``advance × scale``,
-no per-glyph correction).
+``(scale, baseline, offset_hangul, offset_han, offset_latin, offset_comma)``:
+``scale`` comes from the Hangul body-height ratio, ``baseline`` is the donor's
+own measured Latin baseline, and the offsets are where that baseline lands under
+each anchor -- ``offset_hangul`` puts 지's ink bottom on the Han bottom,
+``offset_han`` puts the donor's median Hangul bottom there, ``offset_latin`` puts
+the donor Latin baseline on zhuque's own Latin baseline, and ``offset_comma``
+puts the comma bottom on the semicolon bottom. The raw glyph-space translation is
+``offset - scale * baseline`` per anchor. Hangul, the commas in
+``COMMA_CODEPOINTS``, the ideographic marks in ``HAN_ANCHOR_RANGES`` and
+everything else each take their own anchor; letters, digits, Western punctuation
+and symbols ride the Latin anchor (width follows ``advance × scale``, no
+per-glyph correction).
 
 Only Regular is produced: the upstream Zhuque Fangsong has a single Regular
 master and no bold (or italic) source, so a "Bold" file could only be the
@@ -155,9 +158,9 @@ DONOR_DROP_TABLES = ("GSUB", "GPOS", "GDEF", "DSIG", "vhea", "vmtx")
 #   * CJK 标点与全角括号引号：zhuque 自己画在字面中央，实测只有汉字锚点贴合；
 #   * 破折号 U+2014：zhuque 画在字面中部；
 #   * 带圈/带括号韩文：它们是韩文，跟着韩文走；
-#   * 全角符号里供体画成满格记号的那几个（＃（）＊，－／＠［＼］｛｜｝～）。
-# 、和。 是例外：供体把它们画在拉丁基线上，实测与 zhuque 的拉丁基线一致，
-# 因此留在拉丁锚点（见 .trae/semifang-hangul-align/anchor-classification.md）。
+#   * 全角符号里供体画成满格记号的那几个（＃（）＊－／＠［＼］｛｜｝～）。
+# 、和。 走拉丁锚点：供体把它们画在拉丁基线上，实测与 zhuque 的拉丁基线一致。
+# 逗号（, ，）走各自的逗号锚点，见 COMMA_CODEPOINTS。
 HAN_ANCHOR_RANGES = (
     (0x2014, 0x2014),  # — 破折号
     (0x2500, 0x257F),  # 制表符
@@ -169,7 +172,7 @@ HAN_ANCHOR_RANGES = (
     (0x3260, 0x327B),  # ㉠..㉻带圈韩文
     (0xFF03, 0xFF03),  # ＃
     (0xFF08, 0xFF0A),  # （）＊
-    (0xFF0C, 0xFF0D),  # ，－
+    (0xFF0D, 0xFF0D),  # －（，U+FF0C 走逗号锚点，见 COMMA_CODEPOINTS）
     (0xFF0F, 0xFF0F),  # ／
     (0xFF20, 0xFF20),  # ＠
     (0xFF3B, 0xFF3D),  # ［＼］
@@ -189,6 +192,12 @@ FREEZE_RANGES = (
 
 # 韩文字面高度相对汉字体高的上限：缩放后韩文体高 = 该系数 × 汉字体高，不超过 0.99。
 HANGUL_BODY_RATIO = 0.99
+# 韩文底边锚点：지（U+C9C0）。无收音音节在供体里墨迹底边最高，取它对齐汉字底边，
+# 带收音的音节因此落在汉字底边之下。
+HANGUL_ANCHOR_CODEPOINT = 0xC9C0
+# 逗号锚点：半角与全角逗号按同一位移落到分号的底边高度。
+COMMA_CODEPOINTS = (0x002C, 0xFF0C)
+SEMICOLON_CODEPOINTS = (0x003B, 0xFF1B)
 # 全角空格必须恒为 1 em，否则全角缩进与两端对齐会错位，故不随西文一起换成 Gowun。
 IDEOGRAPHIC_SPACE = 0x3000
 # 供体自身基线的实测样本：只取平底（不带 overshoot）的拉丁字母。
@@ -676,44 +685,61 @@ def _body_median(font: TTFont, predicate) -> tuple[float, float]:
 
 
 class DonorTransform(NamedTuple):
-    """Gowun → 成品：一个缩放、一个供体基线、两个锚点位移。
+    """Gowun → 成品：一个缩放、一个供体基线、四个锚点位移。
 
     ``scale``         x/y 共用（韩文体高 = ``HANGUL_BODY_RATIO`` × 汉文体高）。
     ``baseline``      供体自身基线，从平底拉丁字母实测，不是 0。
-    ``offset_hangul`` 汉字锚点下供体基线落到的 y：
-                      ``hx_min - scale * (ko_min - baseline)``，令韩文音节底部
-                      落到汉字底部。
+    ``offset_hangul`` 韩文锚点下供体基线落到的 y：令 지（U+C9C0）的墨迹底边与
+                      汉字底边齐平，``hx_min - scale * (ji_min - baseline)``。
+    ``offset_han``    表意标点锚点下供体基线落到的 y：令供体韩文底边中位数
+                      落到汉字底边，``hx_min - scale * (ko_min - baseline)``。
     ``offset_latin``  拉丁锚点下供体基线落到的 y：zhuque 自己的拉丁基线
                       （当前 -12），让西文与 zhuque 原有拉丁逐字对齐。
+    ``offset_comma``  逗号锚点下供体基线落到的 y：令半角/全角逗号的底边与分号
+                      （; ；）底边齐平，``offset_latin + scale * (semi_min - comma_min)``。
 
-    两个 offset 都是「供体基线最终落在哪」，字形坐标里的平移量分别是
+    四个 offset 都是「供体基线最终落在哪」，字形坐标里的平移量分别是
     ``offset - scale * baseline``。``baseline`` 与 ``offset`` 只以这个复合量
     出现，单独改 ``baseline`` 而不改 ``offset`` 不会改变任何轮廓；分开写是为了
     让「基线差」显式可读。
 
-    为什么需要两个锚点：供体自身的韩文与拉丁共用一条基线，但两者的跨度比例
-    与 zhuque 不同（Gowun「拉丁基线→韩文底」173，zhuque「拉丁基线→汉字底」
-    95）。锚韩文底，拉丁就整体抬高 68 em；锚拉丁，韩文底就掉到汉字底之下
-    68 em。两个锚点各按各的参照对齐，是唯一能同时满足「韩文底=汉字底」和
-    「拉丁=zhuque 拉丁」的做法。哪些码位走哪个锚点见 ``HAN_ANCHOR_RANGES``。
+    供体自身的韩文与拉丁共用一条基线，但两者的跨度比例与 zhuque 不同
+    （Gowun「拉丁基线→韩文底」173，zhuque「拉丁基线→汉字底」95）。锚韩文底，
+    拉丁就整体抬高 68 em；锚拉丁，韩文底就掉到汉字底之下 68 em，所以两者各
+    按各的参照对齐。韩文内部还有一层：无收音音节（지、가）墨迹底边最高，
+    带收音音节低 60~70 em，韩文锚点取下限最高的 지，带收音音节因此落在汉字
+    底边之下。哪些码位走哪个锚点见 ``HAN_ANCHOR_RANGES`` 与
+    ``COMMA_CODEPOINTS``。
     """
 
     scale: float
     baseline: float
     offset_hangul: float
+    offset_han: float
     offset_latin: float
+    offset_comma: float
     han_body: float
     hangul_body: float
 
     @property
     def dy_hangul(self) -> float:
-        """Raw glyph-space translation for the Han/Hangul anchor."""
+        """Raw glyph-space translation for the Hangul anchor (지 bottom)."""
         return self.offset_hangul - self.scale * self.baseline
+
+    @property
+    def dy_han(self) -> float:
+        """Raw glyph-space translation for the ideographic-punctuation anchor."""
+        return self.offset_han - self.scale * self.baseline
 
     @property
     def dy_latin(self) -> float:
         """Raw glyph-space translation for the Latin anchor."""
         return self.offset_latin - self.scale * self.baseline
+
+    @property
+    def dy_comma(self) -> float:
+        """Raw glyph-space translation for the comma anchor."""
+        return self.offset_comma - self.scale * self.baseline
 
 
 def _latin_baseline(font: TTFont, who: str) -> float:
@@ -745,25 +771,69 @@ def _latin_baseline(font: TTFont, who: str) -> float:
     return baseline
 
 
+def _glyph_bottom(font: TTFont, codepoint: int, who: str) -> float:
+    """Return the ink bottom (``yMin``) of one codepoint's glyph."""
+    cmap = font.getBestCmap()
+    name = cmap.get(codepoint)
+    if name is None:
+        raise RuntimeError(
+            f"{who} has no glyph for U+{codepoint:04X}; cannot anchor on it"
+        )
+    glyf = font["glyf"]
+    glyph = glyf[name]
+    if glyph.isComposite():
+        glyph.recalcBounds(glyf)
+    if glyph.numberOfContours == 0 and not glyph.isComposite():
+        raise RuntimeError(
+            f"{who} glyph U+{codepoint:04X} is empty; cannot anchor on it"
+        )
+    return float(glyph.yMin)
+
+
+def _shared_bottom(font: TTFont, codepoints: tuple[int, ...], who: str) -> float:
+    """Return one ink bottom shared by ``codepoints``; raise if they disagree.
+
+    The comma and semicolon anchors assume the half-width and full-width designs
+    bottom out at the same height. Measuring once and asserting keeps a design
+    change in the donor from silently skewing one of the two.
+    """
+    bottoms = {cp: _glyph_bottom(font, cp, who) for cp in codepoints}
+    values = set(bottoms.values())
+    if len(values) != 1:
+        raise RuntimeError(
+            f"{who} {', '.join(f'U+{cp:04X}' for cp in codepoints)} "
+            f"bottom out at different heights: {bottoms}"
+        )
+    return values.pop()
+
+
 def _donor_params(base: TTFont, donor: TTFont) -> DonorTransform:
-    """Return ``(scale, baseline, offset_hangul, offset_latin)`` plus body heights.
+    """Return ``scale``, ``baseline`` and the four anchor offsets plus body heights.
 
     ``scale`` comes from the Hangul/Han body-height ratio, ``baseline`` and
-    ``offset_latin`` are measured from the two sources, and ``offset_hangul``
-    closes the Hangul-bottom anchor:
+    ``offset_latin`` are measured from the two sources, and the remaining three
+    offsets close their own anchors:
 
     ``scale = HANGUL_BODY_RATIO * han_body / hangul_body``
-    ``offset_hangul = hx_min - scale * (ko_min - baseline)``
+    ``offset_hangul = hx_min - scale * (ji_min - baseline)``
+    ``offset_han = hx_min - scale * (ko_min - baseline)``
+    ``offset_comma = offset_latin + scale * (semi_min - comma_min)``
     """
     hx_top, hx_min = _body_median(base, lambda cp: 0x4E00 <= cp <= 0x9FFF)
     ko_top, ko_min = _body_median(donor, lambda cp: 0xAC00 <= cp <= 0xD7A3)
     scale = HANGUL_BODY_RATIO * (hx_top - hx_min) / (ko_top - ko_min)
     baseline = _latin_baseline(donor, "donor")
+    ji_min = _glyph_bottom(donor, HANGUL_ANCHOR_CODEPOINT, "donor")
+    comma_min = _shared_bottom(donor, COMMA_CODEPOINTS, "donor")
+    semi_min = _shared_bottom(donor, SEMICOLON_CODEPOINTS, "donor")
+    offset_latin = _latin_baseline(base, "zhuque")
     return DonorTransform(
         scale=scale,
         baseline=baseline,
-        offset_hangul=hx_min - scale * (ko_min - baseline),
-        offset_latin=_latin_baseline(base, "zhuque"),
+        offset_hangul=hx_min - scale * (ji_min - baseline),
+        offset_han=hx_min - scale * (ko_min - baseline),
+        offset_latin=offset_latin,
+        offset_comma=offset_latin + scale * (semi_min - comma_min),
         han_body=hx_top - hx_min,
         hangul_body=ko_top - ko_min,
     )
@@ -774,23 +844,24 @@ def _donor_scale(base: TTFont, donor: TTFont) -> tuple[float, float, float, floa
 
     Kept for the CI gate (``.github/workflows/fulin-semifang.yml``), which
     recomputes the numbers from source and unpacks four values; ``dy`` is the
-    Han/Hangul anchor. New code should use :func:`_donor_params`.
+    ideographic-punctuation anchor. New code should use :func:`_donor_params`.
     """
     params = _donor_params(base, donor)
-    return params.scale, params.dy_hangul, params.han_body, params.hangul_body
+    return params.scale, params.dy_han, params.han_body, params.hangul_body
 
 
 def _verify_anchor(
     font: TTFont, params: DonorTransform, logger: logging.Logger
 ) -> None:
-    """Assert both anchors landed where they should in the merged font."""
+    """Assert every anchor landed where it should in the merged font."""
     han_top, han_min = _body_median(font, lambda cp: 0x4E00 <= cp <= 0x9FFF)
     ko_top, ko_min = _body_median(font, lambda cp: 0xAC00 <= cp <= 0xD7A3)
-    deviation = ko_min - han_min
-    if abs(deviation) > 1:
+    ji_min = _glyph_bottom(font, HANGUL_ANCHOR_CODEPOINT, "merged")
+    ji_dev = ji_min - han_min
+    if abs(ji_dev) > 1:
         raise RuntimeError(
-            "Hangul bottom drifted %.1f em from the Han bottom (%.1f vs %.1f)"
-            % (deviation, ko_min, han_min)
+            "Hangul anchor (지) bottom drifted %.1f em from the Han bottom "
+            "(%.1f vs %.1f)" % (ji_dev, ji_min, han_min)
         )
     latin_landing = _latin_baseline(font, "merged")
     if abs(latin_landing - params.offset_latin) > 1:
@@ -798,16 +869,32 @@ def _verify_anchor(
             "Latin baseline landed at %.1f, expected %.1f"
             % (latin_landing, params.offset_latin)
         )
+    comma_bottom = _shared_bottom(font, COMMA_CODEPOINTS, "merged")
+    semi_bottom = _shared_bottom(font, SEMICOLON_CODEPOINTS, "merged")
+    comma_dev = comma_bottom - semi_bottom
+    if abs(comma_dev) > 1:
+        raise RuntimeError(
+            "Comma bottom drifted %.1f em from the semicolon bottom (%.1f vs %.1f)"
+            % (comma_dev, comma_bottom, semi_bottom)
+        )
     logger.info(
-        "锚点校验：韩文底 %.1f = 汉字底 %.1f（偏差 %.1f）；"
-        "韩文顶 %.1f / 汉字顶 %.1f；拉丁基线 %.1f（zhuque 原值 %.1f）",
-        ko_min,
+        "锚点校验：지 底 %.1f = 汉字底 %.1f（偏差 %.1f）；逗号底 %.1f = 分号底 %.1f"
+        "（偏差 %.1f）；拉丁基线 %.1f（zhuque 原值 %.1f）",
+        ji_min,
         han_min,
-        deviation,
-        ko_top,
-        han_top,
+        ji_dev,
+        comma_bottom,
+        semi_bottom,
+        comma_dev,
         latin_landing,
         params.offset_latin,
+    )
+    logger.info(
+        "韩文底中位数 %.1f（比汉字底低 %.1f）；韩文顶 %.1f / 汉字顶 %.1f",
+        ko_min,
+        han_min - ko_min,
+        ko_top,
+        han_top,
     )
 
 
@@ -849,13 +936,17 @@ def apply_donor_transform(
 ) -> None:
     """Redraw every adopted Gowun glyph, one anchor per character class.
 
-    Two transforms, and only two -- both share ``scale`` and ``baseline`` and
-    differ only in where the donor baseline is placed:
+    Four transforms, all sharing ``scale`` and ``baseline`` and differing only in
+    where the donor baseline is placed:
 
-    ``transform_han``   Hangul and the ideographic marks in
-                        :data:`HAN_ANCHOR_RANGES`; Hangul's median bottom lands
-                        on the Han ideograph bottom.
-    ``transform_latin`` everything else; the donor's Latin baseline lands on
+    ``transform_hangul`` Hangul syllables; 지's ink bottom lands on the Han
+                        ideograph bottom.
+    ``transform_han``    the ideographic marks in :data:`HAN_ANCHOR_RANGES`;
+                        their median bottom lands on the Han ideograph bottom,
+                        i.e. level with where the Hangul anchor used to sit.
+    ``transform_comma``  the commas in :data:`COMMA_CODEPOINTS`; their ink bottom
+                        lands on the semicolon bottom.
+    ``transform_latin``  everything else; the donor's Latin baseline lands on
                         zhuque's own Latin baseline, so letters, digits and
                         Western punctuation keep zhuque's vertical position.
 
@@ -864,15 +955,17 @@ def apply_donor_transform(
 
     The x and y axes share one factor so Gowun's own aspect ratio survives;
     advance widths (and left side bearings, set to ``xMin``) follow the same
-    factor. Scale and both offsets are recomputed from the source fonts at build
-    time instead of hardcoded.
+    factor. Scale and all four offsets are recomputed from the source fonts at
+    build time instead of hardcoded.
     """
     base = TTFont(str(base_path), lazy=True)
     donor = TTFont(str(donor_path), lazy=True)
     try:
         params = _donor_params(base, donor)
         scale = params.scale
-        transform_han = Transform(scale, 0, 0, scale, 0, params.dy_hangul)
+        transform_hangul = Transform(scale, 0, 0, scale, 0, params.dy_hangul)
+        transform_han = Transform(scale, 0, 0, scale, 0, params.dy_han)
+        transform_comma = Transform(scale, 0, 0, scale, 0, params.dy_comma)
         transform_latin = Transform(scale, 0, 0, scale, 0, params.dy_latin)
         donor_set = donor.getGlyphSet()
         donor_cmap = donor.getBestCmap()
@@ -910,30 +1003,47 @@ def apply_donor_transform(
             return drawn
 
         hangul_done = redraw(
-            [cp for cp in donor_cmap if is_hangul_codepoint(cp)], transform_han
+            [cp for cp in donor_cmap if is_hangul_codepoint(cp)], transform_hangul
         )
-        adopted_han = [cp for cp in adopted_codepoints if uses_han_anchor(cp)]
-        adopted_latin = [cp for cp in adopted_codepoints if not uses_han_anchor(cp)]
+        comma_set = set(COMMA_CODEPOINTS)
+        adopted_comma = [cp for cp in adopted_codepoints if cp in comma_set]
+        adopted_han = [
+            cp
+            for cp in adopted_codepoints
+            if uses_han_anchor(cp) and cp not in comma_set
+        ]
+        adopted_latin = [
+            cp
+            for cp in adopted_codepoints
+            if not uses_han_anchor(cp) and cp not in comma_set
+        ]
+        adopted_comma_done = redraw(adopted_comma, transform_comma)
         adopted_han_done = redraw(adopted_han, transform_han)
         adopted_latin_done = redraw(adopted_latin, transform_latin)
 
         logger.info(
-            "供体参数 s=%.6f  b=%.1f；汉字锚点 d_han=%.3f（dy=%.3f，韩文体高比 %.2f）；"
-            "拉丁锚点 d_lat=%.3f（dy=%.3f，= zhuque 拉丁基线）",
+            "供体参数 s=%.6f  b=%.1f；韩文锚点（지）d_ko=%.3f（dy=%.3f，体高比 %.2f）；"
+            "表意标点锚点 d_han=%.3f（dy=%.3f）；逗号锚点 d_com=%.3f（dy=%.3f）；"
+            "拉丁锚点 d_lat=%.3f（dy=%.3f）",
             params.scale,
             params.baseline,
             params.offset_hangul,
             params.dy_hangul,
             HANGUL_BODY_RATIO,
+            params.offset_han,
+            params.dy_han,
+            params.offset_comma,
+            params.dy_comma,
             params.offset_latin,
             params.dy_latin,
         )
         logger.info(
-            "汉字体高 %.0f / 韩文体高 %.0f；重绘：韩文 %d、汉字锚点标点符号 %d、"
+            "汉字体高 %.0f / 韩文体高 %.0f；重绘：韩文 %d、逗号 %d、表意标点 %d、"
             "拉丁锚点西文数字标点符号 %d（字宽 = Gowun advance × %.4f）",
             params.han_body,
             params.hangul_body,
             hangul_done,
+            adopted_comma_done,
             adopted_han_done,
             adopted_latin_done,
             scale,

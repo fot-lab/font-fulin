@@ -42,23 +42,34 @@ Gowun-Batang 고무바탕（SIL OFL 1.1）提供韩文，并且符号覆盖明�
 | 中文标点 U+3001–U+303F 等 | 按 Gowun 实有 | 、。《》「」【】〔〕等 |
 | 符号区（货币、数学、箭头、几何、制表、带圈、罗马数字） | 按 Gowun 实有 | ① ⑴ Ⅰ ⅰ ─│┌ 等 |
 
-## 换算口径：与韩文共用同一个变换
+## 换算口径：一个缩放、一个供体基线、四个锚点
 
-西文、数字、标点与符号不另立系数，直接复用韩文那一套 `scale` / `dy`（构建时从源字体重算，不写死）：
+轮廓缩放只有一个系数，纵向位置按字符类别分四个锚点（都在构建时从源字体重算，不写死）：
 
 ```
-scale = 0.99 × 汉字字面高中位（U+4E00–9FFF） / 韩文音节字面高中位（U+AC00–D7A3）
-dy    = 汉字底部中位 − 缩放后韩文音节底部中位
-transform = (x·scale, y·scale + dy)
-advance'  = round(Gowun advance × scale)
-lsb       = 缩放后字形的 xMin（必须与 xMin 一致，否则 FreeType 会按 lsb 平移位图）
+scale      = 0.99 × 汉字字面高中位（U+4E00–9FFF） / 韩文音节字面高中位（U+AC00–D7A3）
+baseline   = 供体自身拉丁基线（Gowun 平底大写字母底边中位，80）
+offset_x   = 该类别的底边在成品里要落到的 y
+dy_x       = offset_x − scale × baseline
+transform  = (x·scale, y·scale + dy_x)
+advance'   = round(Gowun advance × scale)
+lsb        = 缩放后字形的 xMin（必须与 xMin 一致，否则 FreeType 会按 lsb 平移位图）
 ```
 
-实测 `scale = 0.942214`、`dy = −19.374`（汉字体高 907、韩文体高 953）。也就是说：西文的轮廓、字宽、左承边与韩文走同一条代码路径、同一个系数；不逐字调宽、不加 tracking、不改字宽比例。整组随之整体下移约 19 em，与韩文一致地以汉字底部为锚，横向不缩放位置。
+| 锚点 | 落点 | dy | 作用对象 |
+|---|---|---|---|
+| 韩文（지） | 지 U+C9C0 的墨迹底边 = 汉字底边 −107 | −86.271 | 韩文音节 |
+| 表意标点 | 供体韩文底边中位 = 汉字底边 | −19.374 | `HAN_ANCHOR_RANGES` |
+| 逗号 | `,` `，` 底边 = `;` `；` 底边 −120 | −40.266 | `COMMA_CODEPOINTS` |
+| 拉丁 | 供体基线 = zhuque 自己的拉丁基线 −12 | −87.377 | 西文、数字、一般符号 |
+
+实测 `scale = 0.942214`、`baseline = 80`（汉字体高 907、韩文体高 953）。西文的轮廓、字宽、左承边与韩文共用同一个系数，不逐字调宽、不加 tracking、不改字宽比例。
+
+韩文锚点取 지 而不取韩文底边中位数：Gowun 里无收音音节墨迹底边最高（지 `−22`、가 `−22`），带收音音节低 60~70（각 `−88`、한 `−57`），中位数为 `−93`。按中位数对齐时无收音音节浮在汉字底上方 67 em；按 지 对齐后 지/가 落到 −107，각 落到 −169、한 落到 −140，韩文顶 719~725 低于汉字顶 773~800。逗号在供体里比句号低 50 em（`,` `，` 底边 −85，`;` `；` 底边 −35），按拉丁锚点落地时半角逗号比全角逗号低 68 em，故单独给逗号一个锚点，两者同位移落到分号底边。
 
 复合字形（① ㈠ 等由组件拼成）在重绘前用 `DecomposingRecordingPen` 展平，否则会引用成品里不存在的组件名。
 
-### 一个字名服务两个码位时的一处特殊处理
+### 一个字名服务两个码位时的克隆
 
 zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省略号）映射到同一个字形名 `ellipsis`，而 Gowun 是两套不同设计。原地重绘时两者会互相覆盖（第一版实测 U+2026 被 U+22EF 顶掉，纵向位置从 18…122 变成 339…442）。构建时检测到这种情况就克隆字形并改 cmap：U+22EF 落到 `ellipsis.uni22EF`，两个码位各留自己的设计。
 
@@ -178,10 +189,10 @@ Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` �
 两处缓存都以 mtime 判定：解压出的 `.glyphs` 看 zip 的 mtime，编译出的 TTF 看 `.glyphs` 的 mtime，donor 子集额外写一份 `.stamp.json`（记录 donor 与基底的路径、字节数），所以「源码编译」与「成品回退」来回切换时不会误用上一份子集。
 
 1. `is_donor_glyph(cp)`：除韩文与 U+3000 外的全部 Gowun 码位。
-2. `_donor_params()`：从源字体重算 `scale`（韩文体高 = 0.99 × 汉字体高）、供体自身拉丁基线 `baseline`，以及两个锚点的落点——`offset_hangul`（韩文底贴汉字底）与 `offset_latin`（供体基线落到 zhuque 自己的拉丁基线）。
+2. `_donor_params()`：从源字体重算 `scale`（韩文体高 = 0.99 × 汉字体高）、供体自身拉丁基线 `baseline`，以及四个锚点的落点——`offset_hangul`（지 底贴汉字底）、`offset_han`（表意标点按韩文底边中位贴汉字底）、`offset_comma`（逗号底贴分号底）、`offset_latin`（供体基线落到 zhuque 自己的拉丁基线）。
 3. `resolve_gowun_source()` / `compile_gowun_regular()`：zip → 解压 → 编 Regular 实例 → donor TTF（`build/.../inputs/GowunBatang-Regular.ttf`）；不传 `--regular` 时走这条路。
 4. `_collect_donor_codepoints()` / `_prepare_donor_part()`：donor 子集抽「基底缺失的韩文 + 基底缺失的采纳码位」，产物缓存为 `donors/GowunBatang-Regular-adopted.ttf`，旁边 `.stamp.json` 记录 donor 身份（规则变化时须换名，缓存只看 mtime）。
-5. `apply_donor_transform()`：韩文与 `HAN_ANCHOR_RANGES` 里的表意标点走汉字锚点 `Transform(scale,0,0,scale,0,dy_hangul)`，西文/数字/西文标点/一般符号走拉丁锚点 `dy_latin`（两者共用 `scale` 与 `baseline`，只是基线落点不同）；`hmtx = (round(advance × scale), xMin)`；遇到一字两码位冲突时走 `_clone_glyph_for_codepoint()`。重绘后 `_verify_anchor()` 断言两个锚点都落在预期位置。
+5. `apply_donor_transform()`：按四个锚点分批重绘——韩文走 `dy_hangul`，`COMMA_CODEPOINTS` 走 `dy_comma`，`HAN_ANCHOR_RANGES` 里的表意标点走 `dy_han`，西文/数字/一般符号走 `dy_latin`（四者共用 `scale` 与 `baseline`，只是基线落点不同）；`hmtx = (round(advance × scale), xMin)`；遇到一字两码位冲突时走 `_clone_glyph_for_codepoint()`。重绘后 `_verify_anchor()` 断言四个锚点都落在预期位置。
 6. `prune_foreign_substitutions()`：按上述规则剪 GSUB。
 7. `update_latin_metrics()`：`sCapHeight`/`sxHeight` 由替换后的 `H`/`x` 重算（637/452 → 711/489）。
 8. `--simonetta` 为可选（`nargs="?"`，裸写取内置 ttx），默认不启用；启用时 Simonetta 数字在上述变换之后覆盖 U+0030–U+0039，版权串才追加 Simonetta 一段。
@@ -193,7 +204,7 @@ Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` �
 ## 验收
 
 - 1,227 个采纳码位全部在位；`advance == round(Gowun advance × scale)`；`lsb == xMin`；包围盒等于「Gowun 包围盒 × scale + 所属锚点的 dy」；无空轮廓；`glyf` 指令为 0。
-- 两个锚点：韩文底 = 汉字底（±1），merge 后实测的拉丁基线 = zhuque 原来的拉丁基线（±1）。
+- 四个锚点：지 底 = 汉字底（±1），逗号底 = 分号底（±1），merge 后实测的拉丁基线 = zhuque 原来的拉丁基线（±1）。
 - 基底已有的 665 个采纳码位轮廓必须与上一版不同（证明是替换）。
 - 保护项：U+3000 仍为 1000；11,172 个韩文音节 advance 分布与上一版逐档一致；旧成品 24,148 个码位零丢失。
 - GSUB 不存在「源为采纳字形、目标非采纳字形」的映射。
