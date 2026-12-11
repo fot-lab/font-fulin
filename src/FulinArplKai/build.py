@@ -51,6 +51,25 @@ TYPOGRAPHIC_FAMILY = "FulinArplKai"
 U_PLUS = re.compile(r"^[Uu]\+([0-9A-Fa-f]{4,6})$")
 KEY_VALUE = re.compile(r"^([A-Za-z_]+)\s*=\s*(\S+)$")
 LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
+PATCH_SPAN = 65536  # head.fontRevision 是 16.16 定点，小数位共 65536 档
+
+
+def parse_version(version: str) -> tuple[str, float]:
+    """把 ``0.0.1234`` 这样的版本号拆成 name 表字符串与 ``head.fontRevision``。
+
+    版本号的 patch 位承担运行序号，落进 ``fontRevision`` 时按 1/65536 的定点精度
+    原样映射，序号在 name ID 5 与 ``fontRevision`` 两处同步可读：``0.0.1234`` →
+    ``Version 0.0.1234`` / 0.01883。major、minor 仍按整数与千分位叠加，二者取值
+    使 ``1/65536`` 的步长与整刻度不重叠时不会互相覆盖。
+    """
+    match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", version)
+    if match is None:
+        raise ValueError(f"invalid version: {version!r}")
+    major, minor, patch = match.group(1), match.group(2), match.group(3) or "0"
+    if int(patch) >= PATCH_SPAN:
+        raise ValueError(f"version patch must be < {PATCH_SPAN}: {version!r}")
+    revision = int(major) + int(minor) / 1000 + int(patch) / PATCH_SPAN
+    return f"Version {major}.{minor}.{patch}", revision
 
 
 @dataclass
@@ -612,15 +631,16 @@ def build_cmap(mapping: dict[int, str]):
     return cmap
 
 
-def set_names(font, family: str, style: str) -> None:
+def set_names(font, family: str, style: str, version_text: str, revision: float) -> None:
     name_table = font["name"]
     full = f"{family} {style}"
     postscript = f"{family.replace(' ', '')}-{style.replace(' ', '')}"
     values = {
         1: family,
         2: style,
-        3: f"{full};FulinArplKai",
+        3: f"{full} {version_text};FulinArplKai",
         4: full,
+        5: version_text,
         6: postscript,
         16: TYPOGRAPHIC_FAMILY,
         17: family[len(FAMILY_PREFIX) :].strip() or style,
@@ -631,10 +651,12 @@ def set_names(font, family: str, style: str) -> None:
     for name_id, value in values.items():
         name_table.setName(value, name_id, 3, 1, 0x409)
         name_table.setName(value, name_id, 1, 0, 0)
+    font["head"].fontRevision = revision
 
 
 def make_face(pool_path: Path, face: str, base_map: dict[int, str],
-               overrides: dict[int, str], logger):
+              overrides: dict[int, str], version_text: str, revision: float,
+              logger):
     from fontTools.ttLib import TTFont
 
     font = TTFont(str(pool_path), lazy=False)
@@ -642,12 +664,13 @@ def make_face(pool_path: Path, face: str, base_map: dict[int, str],
     for codepoint, glyph_name in overrides.items():
         mapping[codepoint] = glyph_name
     font["cmap"] = build_cmap(mapping)
-    set_names(font, f"{FAMILY_PREFIX} {face}", "Regular")
+    set_names(font, f"{FAMILY_PREFIX} {face}", "Regular", version_text, revision)
     logger.info("%s：cmap %d 码位，覆盖 %d 个", face, len(mapping), len(overrides))
     return font
 
 
-def build_ext_face(extb_path: Path, extg_path: Path, logger):
+def build_ext_face(extb_path: Path, extg_path: Path, version_text: str,
+                   revision: float, logger):
     """构建 Ext 独立面：TW-Kai-Ext-B.ttf（.tkextb 后缀）+ TW-Kai-Ext-G.ttf（.tkextg 后缀）合并。
 
     Ext-B 做基底（完整 glyf + cmap），Ext-G 的 glyf/hmtx/vmtx 全部追加（名字已带后缀不会冲突），
@@ -695,7 +718,7 @@ def build_ext_face(extb_path: Path, extg_path: Path, logger):
     extb["maxp"].numGlyphs = len(combined_order)
 
     # 5. 命名
-    set_names(extb, f"{FAMILY_PREFIX} {EXT_FACE_NAME}", "Regular")
+    set_names(extb, f"{FAMILY_PREFIX} {EXT_FACE_NAME}", "Regular", version_text, revision)
 
     logger.info(
         "Ext 面：Ext-B (%d) + Ext-G (%d) → glyf %d 字形，cmap %d 码位（追加 plane>0: %d）",
@@ -717,17 +740,29 @@ def save_ttc(fonts, output: Path) -> None:
 
 
 def verify(output: Path, ukai_path: Path, faces: dict[str, dict[int, str]],
-           base_maps: dict[str, dict[int, str]], logger) -> dict:
-    """读回产物，逐面核对名称、cmap 子表格式与覆盖码位指向。对照基准为各面 UKai 基底。"""
+           base_maps: dict[str, dict[int, str]], version_text: str,
+           revision: float, logger) -> dict:
+    """读回产物，逐面核对名称、版本、cmap 子表格式与覆盖码位指向。对照基准为各面 UKai 基底。"""
     from fontTools.ttLib import TTCollection, TTFont
 
-    report = {"path": str(output), "size": output.stat().st_size, "faces": []}
+    report = {
+        "path": str(output),
+        "size": output.stat().st_size,
+        "expected_version": {"name": version_text, "font_revision": round(revision, 6)},
+        "faces": [],
+    }
     ukai_collection = TTCollection(str(ukai_path), lazy=True)
     collection = TTCollection(str(output), lazy=False)
     for index, font in enumerate(collection.fonts):
         name = font["name"].getDebugName(1)
         face_key = name.split()[-1]  # "FulinArplKai SC-CN" → "SC-CN", "FulinArplKai Ext" → "Ext"
         is_ext = (face_key == EXT_FACE_NAME)
+        face_version = font["name"].getDebugName(5)
+        face_revision = font["head"].fontRevision
+        version_ok = (
+            face_version == version_text
+            and abs(face_revision - revision) < 0.5 / PATCH_SPAN
+        )
         subtable_info = [
             {
                 "platform": sub.platformID,
@@ -751,13 +786,16 @@ def verify(output: Path, ukai_path: Path, faces: dict[str, dict[int, str]],
                 "index": index,
                 "family": name,
                 "postscript": font["name"].getDebugName(6),
+                "version": face_version,
+                "font_revision": round(face_revision, 6),
+                "version_ok": version_ok,
                 "glyphs": num_glyphs,
                 "cmap_entries": len(best),
                 "subtables": subtable_info,
                 "formats_ok": formats_ok,
                 "num_glyphs_ok": num_glyphs_ok,
                 "is_ext_face": True,
-                "checks_ok": formats_ok and num_glyphs_ok,
+                "checks_ok": formats_ok and num_glyphs_ok and version_ok,
             }
         else:
             base_font = ukai_collection.fonts[FACE_UKAI_INDEX[face_key]]
@@ -794,6 +832,9 @@ def verify(output: Path, ukai_path: Path, faces: dict[str, dict[int, str]],
                 "index": index,
                 "family": name,
                 "postscript": font["name"].getDebugName(6),
+                "version": face_version,
+                "font_revision": round(face_revision, 6),
+                "version_ok": version_ok,
                 "glyphs": font["maxp"].numGlyphs,
                 "cmap_entries": len(best),
                 "subtables": subtable_info,
@@ -805,6 +846,7 @@ def verify(output: Path, ukai_path: Path, faces: dict[str, dict[int, str]],
                     formats <= {4, 12}
                     and 4 in formats
                     and diff == 0
+                    and version_ok
                     and all(item["ok"] for item in overrides)
                 ),
             }
@@ -857,6 +899,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--output-dir", type=Path, default=Path("tmp/arplkai/dist"))
     parser.add_argument(
+        "--version",
+        default="0.1.0",
+        help="font version, e.g. 0.0.1234；patch 位写入 name ID 5 与 head.fontRevision",
+    )
+    parser.add_argument(
         "--work-dir", type=Path, default=None, help="中间产物目录（默认 <output-dir>/work）"
     )
     parser.add_argument("--log-file", type=Path)
@@ -886,6 +933,9 @@ def main(argv: list[str] | None = None) -> int:
     conf = load_conf(args.conf_dir.resolve())
     logger.info("配置 %s：%d 个 donor 码位、%d 个基底调校码位",
                 conf.source.name, len(conf.codepoints), len(conf.base_tunes))
+
+    version_text, revision = parse_version(args.version)
+    logger.info("版本：%s（head.fontRevision=%.6f）", version_text, revision)
 
     work_dir = args.work_dir or (args.output_dir / "work")
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -939,11 +989,13 @@ def main(argv: list[str] | None = None) -> int:
     pool.save(str(pool_path))
     logger.info("池落盘：%s（%d 字形，%.1f MB）", pool_path, stats["pool_glyphs"], pool_path.stat().st_size / 1e6)
 
-    fonts = [make_face(pool_path, face, base_maps[face], overrides[face], logger)
+    fonts = [make_face(pool_path, face, base_maps[face], overrides[face],
+                       version_text, revision, logger)
              for face in faces]
 
     if not args.no_ext:
-        ext_face = build_ext_face(args.ext_b.resolve(), args.ext_g.resolve(), logger)
+        ext_face = build_ext_face(args.ext_b.resolve(), args.ext_g.resolve(),
+                                  version_text, revision, logger)
         fonts.append(ext_face)
     else:
         logger.info("--no-ext：跳过 Ext 独立面，仅构建 %d 个混合面", len(fonts))
@@ -952,7 +1004,8 @@ def main(argv: list[str] | None = None) -> int:
     save_ttc(fonts, output)
     logger.info("TTC 落盘：%s（%.1f MB）", output, output.stat().st_size / 1e6)
 
-    report = verify(output, args.ukai.resolve(), overrides, base_maps, logger)
+    report = verify(output, args.ukai.resolve(), overrides, base_maps,
+                    version_text, revision, logger)
     report_path = work_dir / "verify-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     logger.info("校验报告：%s", report_path)
