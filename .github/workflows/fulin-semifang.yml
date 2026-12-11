@@ -390,11 +390,20 @@ jobs:
           if hmtx[cmap[0x3000]][0] != 1000:
               raise SystemExit("U+3000 必须保持 1 em")
 
-          # 韩文走汉字锚点：韩文底必须落在汉字底上
+          # 韩文走 지 锚点：지 的墨迹底必须落在汉字底上
           han_top, han_min = sf._body_median(font, lambda cp: 0x4E00 <= cp <= 0x9FFF)
           ko_top, ko_min = sf._body_median(font, lambda cp: 0xAC00 <= cp <= 0xD7A3)
-          if abs(ko_min - han_min) > 1:
-              raise SystemExit(f"韩文底 {ko_min:.0f} 未落在汉字底 {han_min:.0f}（±1）")
+          ji_min = sf._glyph_bottom(font, sf.HANGUL_ANCHOR_CODEPOINT, "merged")
+          if abs(ji_min - han_min) > 1:
+              raise SystemExit(f"지 底 {ji_min:.0f} 未落在汉字底 {han_min:.0f}（±1）")
+
+          # 逗号单列锚点：半角与全角逗号的底必须与分号底齐平
+          comma_min = sf._shared_bottom(font, sf.COMMA_CODEPOINTS, "merged")
+          semi_min = sf._shared_bottom(font, sf.SEMICOLON_CODEPOINTS, "merged")
+          if abs(comma_min - semi_min) > 1:
+              raise SystemExit(
+                  f"逗号底 {comma_min:.0f} 未与分号底 {semi_min:.0f} 齐平（±1）"
+              )
 
           # 西文/数字/西文标点走拉丁锚点：基线必须落到 zhuque 自己的拉丁基线
           landing = sf._latin_baseline(font, "merged")
@@ -431,7 +440,8 @@ jobs:
               handle.close()
           print(
               f"采纳门禁通过：{len(adopted)} 个 Gowun 非韩文字形，"
-              f"字宽 = Gowun × {scale:.4f}；韩文底=汉字底（{ko_min:.0f}），"
+              f"字宽 = Gowun × {scale:.4f}；지 底=汉字底（{ji_min:.0f}），"
+              f"逗号底=分号底（{comma_min:.0f}），韩文底中位 {ko_min:.0f}，"
               f"拉丁基线={landing:.0f}（zhuque {params.offset_latin:.0f}），无跨设计替换"
           )
           PY
