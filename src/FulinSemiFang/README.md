@@ -37,10 +37,11 @@ U+2500–257F 换成 LXGW WenKai 的 128 格（顶替 Gowun 的 68 个，净增 
 
 `--no-lxgw-symtab` 可关掉这一块；`--chillkai-symtab` 保留的是已废弃的旧方案（从 ChillKai
 取字并做归一/外扩），仅供对照，默认关闭。
+LXGW WenKai 声明了保留字体名「霞鹜／霞鶩／落霞孤鹜／落霞孤鶩／LXGW」，本 FulinSemiFang 未使用其中任何名称。
 
 ## 第三来源 ChillKai
 
-上表倒数第二行来自 ChillKai 2.000，用 `--chillkai-gentium-numath` 开启，默认关闭：
+上表最后一行来自 ChillKai 2.000，用 `--chillkai-gentium-numath` 开启，默认关闭：
 补齐 238 个码位——30 个带圈带点数字（U+2488–249B、U+24F5–24FE）与数学运算符区
 U+2200–22FF 的 208 个缺口，该区由 48/256 补到 256/256。
 
@@ -50,8 +51,10 @@ U+2200–22FF 的 208 个缺口，该区由 48/256 补到 256/256。
 
 ## 许可
 
-本字体包以 **SIL Open Font License 1.1** 发布。
-详见随包 `LICENSE.TXT`。
+本字体包以 **SIL Open Font License 1.1** 发布，全文见 `LICENSE.TXT`。
 
 各上游字体均以 OFL 1.1 许可分发，本产物在其基础上进行拼接与轮廓替换，
 保留所有上游版权声明与许可条款。
+
+LXGW WenKai 声明了保留字体名「霞鹜／霞鶩／落霞孤鹜／落霞孤鶩／LXGW」，
+本产物名为 FulinSemiFang，未使用其中任何名称。

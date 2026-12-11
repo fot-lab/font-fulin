@@ -27,6 +27,8 @@ on:
       - 'external/fontmake'
       - 'external/glyphsLib'
       - 'external/Chillkai-release/**'
+      - 'external/LxgwWenKai'
+      - 'external/LxgwWenKai/**'
   pull_request:
     paths:
       - 'src/FulinSemiFang/**'
@@ -42,6 +44,8 @@ on:
       - 'external/fontmake'
       - 'external/glyphsLib'
       - 'external/Chillkai-release/**'
+      - 'external/LxgwWenKai'
+      - 'external/LxgwWenKai/**'
   workflow_dispatch:
 
 concurrency:
@@ -88,17 +92,27 @@ jobs:
           git submodule update --init --depth 1 -- \
             external/zhuque \
             external/Gowun-Batang \
-            external/Alegreya
+            external/Alegreya \
+            external/LxgwWenKai
           # Gowun-Batang：只取 zip 形式的源码与授权。源码在构建时解压成
           # GowunBatang.glyphs（114 MB），再从里面编译 Regular 实例，
           # fonts/ttf 下那份公开成品不进工作区。
           git -C external/Gowun-Batang sparse-checkout set --no-cone \
             '/sources/GowunBatang.zip' '/OFL.txt'
+          # LXGW WenKai：制表符来源，只要 Regular 那一份 TTF 与授权原文，
+          # 其余字重/源码/历史文档都不进工作区。
+          git -C external/LxgwWenKai sparse-checkout set --no-cone \
+            '/fonts/TTF/LXGWWenKai-Regular.ttf' '/OFL.txt'
           test -d external/zhuque/src/ZhuqueFangsong.glyphspackage
           test -f external/Gowun-Batang/sources/GowunBatang.zip
           test -f external/Gowun-Batang/OFL.txt
           test ! -e external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
           test -f external/Alegreya/OFL.txt
+          # 制表符来源：整区 128 格都取自这一份，缺了就直接失败（构建也会报错，
+          # 这里提前一步给出更清楚的失败信息）
+          test -f external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf
+          test "$(wc -c < external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf)" -gt 20000000
+          test -f external/LxgwWenKai/OFL.txt
           # ChillKai 2.000 发布版是随仓库提交的普通文件（不是子模块），默认
           # checkout 就带下来了；这里只断言它确实在位、且大小对得上，防止
           # 压缩包或 LFS 指针被误提交后构建静默改用别处来源。
@@ -154,6 +168,8 @@ jobs:
           test -f build/inputs/ZhuqueFangsong.ttf
           grep -q "从源码编译 Gowun Regular 实例" build/ci-build.log
           grep -q "单文件，逐字节区间" build/ci-build.log
+          # 制表符必须真的走了 LXGW WenKai 那条路径，而不是被静默关掉或退回 Gowun
+          grep -q "制表符：从 LXGW WenKai 引入 128 个" build/ci-build.log
           if grep -q "使用既有 Gowun 成品\|Using prebuilt base" build/ci-build.log; then
             echo "构建走了成品 TTF 回退，source-only 门禁失败" >&2
             exit 1
@@ -217,6 +233,28 @@ jobs:
               raise SystemExit(f"制表符必须 1 em，字宽不对：{bad_symtab[:5]}")
           if len(symtab) != symtab_hi - symtab_lo + 1:
               raise SystemExit(f"制表符只装进 {len(symtab)} 个，应为 128")
+
+          # 只做 em 对齐的落地证据：横笔的 y 中心压在 em 中心，竖笔的 x 中心压在半个 em。
+          # dy 在开发时定值，这里是「有没有真的按那个值平移」的结果校验。
+          em_center = (font["OS/2"].sTypoAscender + font["OS/2"].sTypoDescender) / 2
+          for cp, axis in (
+              (0x2500, "y"),
+              (0x2501, "y"),
+              (0x2550, "y"),
+              (0x2502, "x"),
+              (0x2503, "x"),
+              (0x2551, "x"),
+          ):
+              glyph = glyf[cmap[cp]]
+              glyph.recalcBounds(glyf)
+              if axis == "y":
+                  got, want = (glyph.yMin + glyph.yMax) / 2, em_center
+              else:
+                  got, want = (glyph.xMin + glyph.xMax) / 2, font["head"].unitsPerEm / 2
+              if abs(got - want) > 1:
+                  raise SystemExit(
+                      f"U+{cp:04X} 带心 {got:.0f}，应为 {want:.0f}（±1）：em 对齐没生效"
+                  )
 
           names = set()
           for cp in adopted:
@@ -296,6 +334,7 @@ jobs:
           cp external/zhuque/LICENSE.txt dist/licenses/Zhuque.txt
           cp external/Alegreya/OFL.txt dist/licenses/Alegreya.txt
           cp external/Gowun-Batang/OFL.txt dist/licenses/Gowun-Batang.txt
+          cp external/LxgwWenKai/OFL.txt dist/licenses/LXGW-WenKai.txt
 
       # 发版资产：zip 内含字体+README+LICENSE；asset 额外独立放 README 与许可原文
       - name: Pack release assets
@@ -360,7 +399,10 @@ jobs:
           中文与日文假名来自 zhuque（朱雀仿宋，由 Glyphs 源码编译）；西文字母、数字、
           西文标点、全角标点与符号，以及韩文，均来自 Gowun-Batang Regular（由仓库内
           GowunBatang.zip 中的 Glyphs 源码编译 Regular 实例），字宽取 Gowun 宽度再乘
-          韩文那套统一换算系数。授权见各上游 OFL 1.1。
+          韩文那套统一换算系数。制表符 U+2500–257F 来自 LXGW WenKai（霞鹜文楷，
+          Copyright 2021-2026 LXGW；基于 Fontworks Klee One，Copyright 2020 The Klee
+          Project Authors），按 em 框中心整体下移 30 单位对齐。
+          授权见各上游 OFL 1.1。
           EOF
 
       - name: Create GitHub Release

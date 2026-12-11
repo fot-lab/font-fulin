@@ -313,9 +313,9 @@ zhuque 上游只有 Regular、不提供斜体，FulinSemiFang 作为以 zhuque �
 
 ## CI 与发版（`.github/workflows/fulin-semifang.yml`）
 
-- **路径门禁**：`src/FulinSemiFang/**`、`src/FontCompiler/**`、本 workflow 与 `setup-font-build`、以及 `external/zhuque`、`external/Gowun-Batang`、`external/Alegreya`、`external/fontmake`、`external/glyphsLib`。只改文档、样张、日志不触发。`external/simonetta` 已退出默认链路，不再触发。
-- **子模块门禁**：checkout 后 sparse-checkout 只取 `Gowun-Batang` 的 `sources/GowunBatang.zip` 与 `OFL.txt`（`fonts/ttf/` 不再进工作区），并断言 `ZhuqueFangsong.glyphspackage`、`GowunBatang.zip`、`Alegreya/OFL.txt` 存在。
-- **采纳门禁**：先断言 `build/inputs/GowunBatang-Regular.ttf` 存在（证明 donor 是本次源码编译产物、不是上游成品），再用与构建相同的 `is_donor_glyph()` 与 `_donor_scale()` 从源重算（不写死 1,227 与 0.9422），逐个比对成品中采纳码位的 `advance`/`lsb`/`xMin`、断言 `glyf` 指令为 0、U+3000 为 1000，并检查不存在「源采纳、目标非采纳」的 GSUB 映射。
+- **路径门禁**：`src/FulinSemiFang/**`、`src/FontCompiler/**`、本 workflow 与 `setup-font-build`、以及 `external/zhuque`、`external/Gowun-Batang`、`external/Alegreya`、`external/fontmake`、`external/glyphsLib`、`external/LxgwWenKai`。只改文档、样张、日志不触发。`external/simonetta` 已退出默认链路，不再触发。
+- **子模块门禁**：checkout 后 sparse-checkout 只取 `Gowun-Batang` 的 `sources/GowunBatang.zip` 与 `OFL.txt`（`fonts/ttf/` 不再进工作区）、`LxgwWenKai` 的 `fonts/TTF/LXGWWenKai-Regular.ttf` 与 `OFL.txt`，并断言 `ZhuqueFangsong.glyphspackage`、`GowunBatang.zip`、`Alegreya/OFL.txt`、`LXGWWenKai-Regular.ttf`（> 2000 万字节）存在。
+- **采纳门禁**：先断言 `build/inputs/GowunBatang-Regular.ttf` 存在（证明 donor 是本次源码编译产物、不是上游成品），再用与构建相同的 `is_donor_glyph()` 与 `_donor_scale()` 从源重算（不写死 1,227 与 0.9422），逐个比对成品中采纳码位的 `advance`/`lsb`/`xMin`、断言 `glyf` 指令为 0、U+3000 为 1000，并检查不存在「源采纳、目标非采纳」的 GSUB 映射。制表符整区另设门禁：128 个齐全、字宽 1000、横笔 y 中心在 em 中心、竖笔 x 中心在半 em，且构建日志必须出现「制表符：从 LXGW WenKai 引入 128 个」。
 - **发版模型**：PR 只构建与跑门禁；`main` push 与手动触发才发版。发版标题 `FulinSemiFang YYYY-MM-DDThh:mm:ssZ`（UTC），tag 为 `fulinsemifang-YYYYMMDDThhmmssZ`，时间戳在流程第一步生成。
-- **发版资产**：只有 `FulinSemiFang-Regular.zip`（内含成品 TTF），licenses 只留在构建 artifact：`Zhuque.txt`、`Alegreya.txt`、`Gowun-Batang.txt`。
+- **发版资产**：只有 `FulinSemiFang-Regular.zip`（内含成品 TTF）。
 - **并发**：`cancel-in-progress: false`，避免发版中途被取消。
