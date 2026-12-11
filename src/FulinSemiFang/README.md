@@ -8,7 +8,8 @@ Gowun 覆盖不到的拉丁扩展字母上保留。
 
 对 Zhuque 和 Gowun 两个上游都从 Glyphs 源码编译，不取公开发布的成品 TTF：Zhuque 取自仓库内的
 `.glyphspackage` 源码；Gowun 取自仓库内的 `sources/GowunBatang.zip` 源码，构建时解压再编译
-Regular 实例（该源是双 master 文件，Regular 恰好落在第一个 master 上，无需插值）。
+Regular 实例（该源是双 master 文件，Regular 恰好落在第一个 master 上，无需插值）。数学运算符区
+U+2200–22FF 改由 STIX Two Math 提供，同样从仓库内的 UFO 源码编译。
 
 ## 上游来源与署名
 
@@ -19,7 +20,8 @@ Regular 实例（该源是双 master 文件，Regular 恰好落在第一个 mast
 | 韩文 | [Gowun Batang](https://github.com/yangheeryu/Gowun-Batang) | Copyright 2021 The Gowun Batang Project Authors | SIL OFL 1.1 |
 | Gowun 未覆盖的拉丁扩展字母 | Zhuque 内置 [Alegreya](https://github.com/huertatipografica/Alegreya) | Copyright 2011 The Alegreya Project Authors | SIL OFL 1.1 |
 | 制表符 U+2500–257F（`--lxgw-symtab`，默认开启） | [LXGW WenKai 霞鹜文楷](https://github.com/lxgw/LxgwWenKai)（基于 Fontworks Klee One） | Copyright 2021-2026 LXGW；Copyright 2020 The Klee Project Authors | SIL OFL 1.1（含保留字体名「霞鹜／落霞孤鹜／LXGW」，本产物未使用这些名称） |
-| 带圈带点数字、数学运算符（`--chillkai-gentium-numath`） | ChillKai 2.000 内的 Gentium 与全字库正楷体 | Copyright (c) 2003-2022 SIL International；Copyright (c) 2022 Ministry of Digital Affairs | SIL OFL 1.1（ChillKai发布者同时提供 OGDL 1.0 和 OFL 二者择一） |
+| 数学运算符 U+2200–22FF（`--stix-math`，默认开启；∂ U+2202 除外） | [STIX Two Math](https://github.com/stipub/stixfonts) | Copyright 2001-2021 The STIX Fonts Project Authors | SIL OFL 1.1 |
+| 带圈带点数字 ⓵–⓾ ⒈–⒛（`--chillkai-digits`） | ChillKai 2.000 内的 Gentium 与全字库正楷体 | Copyright (c) 2003-2022 SIL International；Copyright (c) 2022 Ministry of Digital Affairs | SIL OFL 1.1（ChillKai发布者同时提供 OGDL 1.0 和 OFL 二者择一） |
 
 可选：构建时显式给出 `--simonetta` 会让 [Simonetta](https://github.com/librefonts/simonetta) （Copyright 2011 BrownFox,
 Reserved Font Name "Simonetta", SIL OFL 1.1）的 10 个数字覆盖 Gowun 数字，属旧方案，
@@ -39,11 +41,24 @@ U+2500–257F 换成 LXGW WenKai 的 128 格（顶替 Gowun 的 68 个，净增 
 取字并做归一/外扩），仅供对照，默认关闭。
 LXGW WenKai 声明了保留字体名「霞鹜／霞鶩／落霞孤鹜／落霞孤鶩／LXGW」，本 FulinSemiFang 未使用其中任何名称。
 
+## 数学运算符：STIX Two Math（`--stix-math`，默认开启）
+
+数学运算符区 U+2200–22FF 整区换成 STIX Two Math 的设计（Gowun 在本区实有 47 个，其中 46
+个被顶掉、缺的 209 个补齐，覆盖 256/256），∂ U+2202 仍取 Gowun 的写法。
+
+STIX 取自仓库内 `external/stixfonts/source/STIXTwoMath.ufo`（upem 1000），构建时经
+`FontCompiler.compile_ufo_to_ttf()` 编成 TTF 再取字。源轮廓含 `qcurve` 段，编译时关闭
+`removeOverlaps`（约 33 秒、峰值内存约 88 MB）。
+
+缩放与落位按「参照竖线」定：∣ ∤ ∥ ∦ 在 STIX 里都是 0.90 em 通高（900），与成品汉字体高
+907 只差 7，与成品大写 H 高 643 差 257，因此整套按汉字高度缩放（`scale = 907/900`）。
+纵向不做外框对齐，而是把数学轴对到成品已有的数学轴：`dy = 287 − scale × 259`。
+∑ 本身超过汉字高度，不参与定标。
+
 ## 第三来源 ChillKai
 
-上表最后一行来自 ChillKai 2.000，用 `--chillkai-gentium-numath` 开启，默认关闭：
-补齐 238 个码位——30 个带圈带点数字（U+2488–249B、U+24F5–24FE）与数学运算符区
-U+2200–22FF 的 208 个缺口，该区由 48/256 补到 256/256。
+上表 ChillKai 一行用 `--chillkai-digits` 开启，默认关闭：只补 30 个带圈带点数字
+（U+2488–249B ⒈–⒛、U+24F5–24FE ⓵–⓾），只填空位不覆盖。
 
 这批字形在 ChillKai 内出自 Gentium（SIL International）与数位发展部字形。ChillKai
 原发布把这批同时挂在「政府资料开放授权条款 1.0」和 OFL 1.1 下，任选其一即可；本包

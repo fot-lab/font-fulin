@@ -165,6 +165,7 @@ FulinSemiFang：
 python src/FulinSemiFang/build.py `
   --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage `
   --gowun-source external/Gowun-Batang/sources/GowunBatang.zip `
+  --gowun-instance Regular `
   --output-dir build/FulinSemiFang `
   --work-root build/work/FulinSemiFang `
   --batch-size 500 `
@@ -172,7 +173,11 @@ python src/FulinSemiFang/build.py `
   --log-file log/FulinSemiFang/local-build.log
 ```
 
-Gowun 侧从 zip 里的 Glyphs 源编译 Regular 实例（首次约 13 分钟：Glyphs→UFO 约 3.5 分钟、峰值内存约 2.6 GB），之后命中缓存；只想快速比对时可改传 `--regular <现成 GowunBatang-Regular.ttf>` 跳过编译。
+Gowun 侧从 zip 里的 Glyphs 源编译 Regular 实例（首次约 13 分钟：Glyphs→UFO 约 3.5 分钟、子进程峰值内存约 150 MB——单文件 `.glyphs` 现在也走流式，见 `.trae/semifang-symbols/record.md` 第 12 节），之后命中缓存；只想快速比对时可改传 `--regular <现成 GowunBatang-Regular.ttf>` 跳过编译，但正式产物与 CI 一律走源码。
+
+数学运算符区默认从 `external/stixfonts/source/STIXTwoMath.ufo` 编译（首次约 33 秒，之后按 mtime 命中 `build/.../inputs/STIXTwoMath.ttf`），不需要额外传参；`--no-stix-math` 可关掉这一块做对照。
+
+`--base` / `--regular` 同时给出才是"整条链路 TTF 直抽"，只用于试参数；正常构建只传 `--zhuque` 与 `--gowun-source`，构建完成后才用 `extract_ttf` + `append_ttf` 做成品合并（这一步是合并，不是取成品）。
 
 需要多份日志时，在 `--log-file` 上带时间戳（如 `local-build-20261203-0955.log`），不要用 `>` 重定向覆盖既有日志。
 

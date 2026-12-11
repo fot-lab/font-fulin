@@ -1,10 +1,10 @@
-# FulinSemiFang 字体：zhuque 中文 + Gowun-Batang 西文/数字/标点/符号 + Gowun-Batang 韩文
+# FulinSemiFang 字体：zhuque 中文 + Gowun-Batang 西文/数字/标点/符号 + Gowun-Batang 韩文 + STIX Two Math 数学运算符
 
 zhuque 朱雀仿宋（SIL OFL 1.1）提供汉字与日文假名，其内置的西文是 Alegreya（SIL OFL 1.1）。
 
 Gowun-Batang 고무바탕（SIL OFL 1.1）提供韩文，并且符号覆盖明显优于 zhuque：zhuque 的全角 ASCII 只有 24/94，Gowun 是 94/94；GB2312 里 zhuque 缺的 290 个非汉字符号，Gowun 能补 208 个。因此西文字母、阿拉伯数字、西文标点、全角标点与全部符号整体改用 Gowun，字宽也采用 Gowun 的宽度并施加同一转换系数。
 
-**组成**：zhuque 汉字与日文假名 + Gowun-Batang 的西文、数字、标点与符号 + Gowun-Batang 韩文。基底 Alegreya 只在 Gowun 没有覆盖的拉丁扩展字母上保留。
+**组成**：zhuque 汉字与日文假名 + Gowun-Batang 的西文、数字、标点与符号 + Gowun-Batang 韩文 + STIX Two Math 的数学运算符区 U+2200–22FF（∂ U+2202 保留 Gowun）。基底 Alegreya 只在 Gowun 没有覆盖的拉丁扩展字母上保留。
 
 ## 各字符类别的来源
 
@@ -14,19 +14,22 @@ Gowun-Batang 고무바탕（SIL OFL 1.1）提供韩文，并且符号覆盖明�
 | 西文字母（ASCII、Latin-1、Latin Extended 中被覆盖的部分）、全角字母 | Gowun-Batang Regular | SIL OFL 1.1 |
 | 阿拉伯数字 U+0030–U+0039 | Gowun-Batang Regular | SIL OFL 1.1 |
 | 西文标点、中文标点、全角标点 | Gowun-Batang Regular | SIL OFL 1.1 |
-| 带圈数字、罗马数字、货币、数学、箭头、几何、制表符等符号 | Gowun-Batang Regular | SIL OFL 1.1 |
+| 带圈数字、罗马数字、货币、箭头、几何、制表符等符号 | Gowun-Batang Regular | SIL OFL 1.1 |
+| 数学运算符 U+2200–22FF（`--stix-math`，默认开启；∂ U+2202 除外） | STIX Two Math（由 UFO 源编译） | SIL OFL 1.1 |
 | 空白 U+0020、U+00A0、U+2002、U+2003、U+2005 | Gowun-Batang Regular | SIL OFL 1.1 |
 | 全角空格 U+3000 | zhuque（保持 1 em） | SIL OFL 1.1 |
 | Gowun 未覆盖的拉丁扩展字母 | zhuque 内 Alegreya | SIL OFL 1.1 |
 | 韩文 | Gowun-Batang Regular | SIL OFL 1.1 |
-| 带圈带点数字 ⓵–⓾ ⒈–⒛、数学运算符缺口（`--chillkai-gentium-numath`） | ChillKai | SIL OFL 1.1 或 OGDL 1.0 |
+| 带圈带点数字 ⓵–⓾ ⒈–⒛（`--chillkai-digits`） | ChillKai | SIL OFL 1.1 或 OGDL 1.0 |
 | 制表符整区 U+2500–257F（`--chillkai-gentium-symtab`） | ChillKai | SIL OFL 1.1 或 OGDL 1.0 |
 
-边界：正则只有一条——**Gowun 的每一个非韩文码位都采纳，唯一例外是 U+3000**。U+3000 保持 1 em（1000），否则全角缩进与两端对齐会错位；Gowun 的 U+3000 是 900。空白其余码位（U+0020 = 310、U+00A0 = 310、U+2002 = 500、U+2003 = 1000、U+2005 = 250）同样采纳 Gowun 的文字设计，只改字宽、无轮廓。
+边界：正则只有一条——**Gowun 的每一个非韩文码位都采纳**，U+3000 保持 1 em（1000），否则全角缩进与两端对齐会错位；Gowun 的 U+3000 是 900。空白其余码位（U+0020 = 310、U+00A0 = 310、U+2002 = 500、U+2003 = 1000、U+2005 = 250）同样采纳 Gowun 的文字设计，只改字宽、无轮廓。数学运算符区 U+2200–22FF 在采纳完成后由 STIX Two Math 整区替换，属合并之后的后续覆盖，不影响 `is_donor_glyph()` 的判定（见「第四来源：STIX Two Math」）。
 
 ## 采纳范围（实测）
 
 `is_donor_glyph()` 的判定就是「Gowun 有、且不是韩文、且不是 U+3000」。实测 Gowun 非韩文码位 1,228 个，扣掉 U+3000 后采纳 **1,227 个**：基底已有 665 个（原地替换）、基底没有 562 个（追加）。
+
+采纳之后还有两处整区覆盖：U+2200–22FF 换成 STIX Two Math（该区 Gowun 实有 47 个，其中 46 个被顶掉、∂ U+2202 留下）、U+2500–257F 换成 LXGW WenKai（其中 68 个原本是 Gowun 的）。所以成品里仍保留 Gowun 设计的非韩文字形是 1,227 − 68 − 46 = **1,113 个**（CI 门禁按同一套规则从源重算，不写死这个数）。
 
 | 区块 | 采纳数 | 说明 |
 |---|---|---|
@@ -73,7 +76,7 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 
 1,227 个采纳码位逐个核对：`advance` 全部等于 `round(Gowun advance × 0.942214)`，`lsb` 全部等于 xMin，包围盒与「Gowun 包围盒 × scale + dy」一致（0 例外），无空轮廓（除 7 个空白字符），`glyf` 指令为 0。基底已有的 665 个码位全部与旧成品不同，证明确实是替换而非保留。
 
-补 ChillKai 后的第二轮（`tmp/semifang-numath/dist/`，同样 TTF 直抽，两个 ChillKai 开关全开）：
+补 ChillKai 后的第二轮（`tmp/semifang-numath/dist/`，同样 TTF 直抽，当时两个 ChillKai 开关全开；数学运算符后来改由 STIX Two Math 整区提供，见「第四来源」）：
 
 | 项目 | 不带开关 | 带开关 |
 |---|---|---|
@@ -146,7 +149,7 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 - 不冻结的：拉丁（含 Latin Extended 混合附标）、标点与竖排形式（U+037E、U+FE10–FE4F）。后者不是字母，`︐ ︑ ︵ ︶` 引用的是 ASCII 逗号句号括号，而水平方向这些标点本来就是 Gowun，跟着走才能和横排一致。
 - **坑**：`fontTools` 的 `Glyph.expand(glyf)` 只是解码惰性加载的数据，**不展平组件**。第一版用它，日志照样报「展平 162 个」，复查 `uni0410` 仍是 composite。必须用 `DecomposingRecordingPen` + `TTGlyphPen` 真正展开。
 
-**实测（`tmp/semifang-freeze2`，含两个 ChillKai 开关，97.5 s）**
+**实测（`tmp/semifang-freeze2`，含 ChillKai 补字，97.5 s）**
 
 - 冻结区 501 个码位与 zhuque 归一化最大偏差 **0.0000**，>0.02 的 0 个，渲染 IoU 全 1.0。
 - 非冻结区的 zhuque 自有码位与上一版 0 变更；字形数 26 084、cmap 25 008、advance 未变；制表符仍 `advance=1000`。
@@ -156,7 +159,7 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 
 - Gowun 覆盖不到的拉丁扩展字母仍是 Alegreya 设计：Latin Extended-B 30 个、Latin Extended Additional 67 个。它们的复合字形会引用已被替换的拉丁基字母，属「Gowun 基字母 + zhuque 附标」的混搭——按基础字母同源规则这是允许的（西里尔/希腊不适用，见上一节）。
 - 竖排变体 `vert`/`vrt2` 随剪枝一并去掉（原本指向 zhuque 的竖排标点）。竖排中文标点因此直接使用 Gowun 的横向设计，不再移位；若日后需要竖排排版，应另行从 Gowun 派生竖排字形，而不是取回 zhuque 的。
-- Gowun 也没有的 82 个 GB2312 符号在默认构建里仍然缺失：㈠–㈩、ㄅ–ㄩ、⒈–⒛、┄–┋、Ⅺ Ⅻ、∷ ≌ ≮ ≯、々。开 `--chillkai-gentium-numath` 后降到 58（补上 ∷≌≮≯ 与 ⒈–⒛）。
+- Gowun 与 zhuque 都缺的 GB2312 符号在默认构建里仍有 70 个：㈠–㈩、ㄅ–ㄩ、⒈–⒛、Ⅺ Ⅻ、々（数学运算符区的 ∶ ∷ ≌ ≮ ≯ ∧ ∨ ⊥ ∠ ⊙ 等由 STIX Two Math 补齐，制表段的 ┄–┋ 由 LXGW WenKai 补齐，故比旧口径的 82 少 12）。开 `--chillkai-digits` 后降到 50（补上 ⒈–⒛）。
 - 制表符在默认构建里按 Gowun 字宽 942 落地，横线无法首尾相接；开 `--chillkai-gentium-symtab` 后整区换成 ChillKai、advance 恒 1000、格子按 em 定位，才能连线制表。
 - 基底以数字/字母为组件的其他字形（如带圈字母、预组合字符）仍是 Alegreya 派生轮廓，未重绘。
 
@@ -166,6 +169,7 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 
 - **zhuque**：`external/zhuque/src/ZhuqueFangsong.glyphspackage` → `FontCompiler.compile_glyphs_to_ttf()` → `build/work/FulinSemiFang/inputs/ZhuqueFangsong.ttf`，作为合并基底。
 - **Gowun**：子模块里跟踪的是 `external/Gowun-Batang/sources/GowunBatang.zip`（14 MB，内含 `GowunBatang.glyphs` 114 MB）。构建时先解压到 `build/work/FulinSemiFang/inputs/GowunBatang.glyphs`，再编成 `build/work/FulinSemiFang/inputs/GowunBatang-Regular.ttf`（8.4 MB）作为 donor；`fonts/ttf/GowunBatang-Regular.ttf` 那份公开成品不再进入链路，只留作 `--regular` 的离线比对回退。
+- **STIX Two Math**：`external/stixfonts/source/STIXTwoMath.ufo` → `FontCompiler.compile_ufo_to_ttf()` → `build/work/FulinSemiFang/inputs/STIXTwoMath.ttf`，供数学运算符整区替换（详见「第四来源」）。
 
 两侧都走流式加载：zhuque 的 `.glyphspackage` 逐 `.glyph` 解析，Gowun 的单文件 `.glyphs` 按字节区间切分后逐段解析，字形转完即落盘驱逐。同一份 Gowun 源，整树解析的 Glyphs→UFO 子进程峰值 2 615 MB，流式后 147 MB；编出的 donor 与整树版字节数相同、逐字形轮廓无差异。CI 用默认 `--work-root build`（产物落 `build/inputs/`），本地建议显式给 `--work-root build/work/FulinSemiFang`。workflow 只传 `--zhuque` 与 `--gowun-source`，并在构建后用日志断言「没有走成品 TTF 回退」。
 
@@ -181,9 +185,10 @@ Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` �
 6. `prune_foreign_substitutions()`：按上述规则剪 GSUB。
 7. `update_latin_metrics()`：`sCapHeight`/`sxHeight` 由替换后的 `H`/`x` 重算（637/452 → 711/489）。
 8. `--simonetta` 为可选（`nargs="?"`，裸写取内置 ttx），默认不启用；启用时 Simonetta 数字在上述变换之后覆盖 U+0030–U+0039，版权串才追加 Simonetta 一段。
-9. `--chillkai-gentium-numath` 为可选（同样 `nargs="?"`，裸写取 `external/Chillkai-release/ChillKai/ChillKai.ttf`），默认不启用；启用时 `apply_chillkai_numath()` 在 Gowun 变换之后、GSUB 剪枝之前补入第三来源的 238 个码位，版权串才追加 ChillKai 一段（见下节）。
-10. `--chillkai-gentium-symtab` 为可选（同一份 ChillKai），默认不启用；启用时 `apply_chillkai_symtab()` 把 U+2500–257F **整区**换成 ChillKai（顶掉 Gowun 的 68 个、补上缺的 60 个），advance 强制 1000、格子按 em 框定位（见下节）。
-11. 版本与字重：只产出 Regular，不接收 `--bold`，不生成 `FulinSemiFang-Bold.ttf`（见 `agents/review/FulinSemiFangBoldInvestigation.md`）。
+9. `--chillkai-digits` 为可选（`nargs="?"`，裸写取 `external/Chillkai-release/ChillKai/ChillKai.ttf`），默认不启用；启用时 `apply_chillkai_digits()` 在 Gowun 变换与 Simonetta 之后、STIX 整区之前补入 30 个带圈带点数字，版权串才追加 ChillKai 一段（见「第三来源」）。
+10. `--stix-math` 为可选（`nargs="?"`，裸写取 `external/stixfonts/source/STIXTwoMath.ufo`），**默认启用**，`--no-stix-math` 可关；启用时先 `compile_stix_math()` 由 UFO 源编出 `inputs/STIXTwoMath.ttf`（mtime 缓存），再由 `apply_stix_math()` 把 U+2200–22FF 整区换成 STIX（保留 U+2202），版权串才前置 STIX 一段（见「第四来源」）。
+11. `--lxgw-symtab` 为可选（同一份 LXGW WenKai），默认开启；`apply_lxgw_symtab()` 把 U+2500–257F **整区**换成 LXGW，advance 强制 1000、格子按 em 框定位（见下节）。
+12. 版本与字重：只产出 Regular，不接收 `--bold`，不生成 `FulinSemiFang-Bold.ttf`（见 `agents/review/FulinSemiFangBoldInvestigation.md`）。
 
 ## 验收
 
@@ -193,7 +198,8 @@ Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` �
 - 保护项：U+3000 仍为 1000；11,172 个韩文音节 advance 分布与上一版逐档一致；旧成品 24,148 个码位零丢失。
 - GSUB 不存在「源为采纳字形、目标非采纳字形」的映射。
 - `sCapHeight`/`sxHeight` 等于替换后 `H`/`x` 的 yMax。
-- 全角 ASCII 覆盖 94/94，GB2312 非汉字缺口 290 → 82（开 ChillKai 补字后 58）。
+- 数学运算符 U+2200–22FF：覆盖 256/256；除 ∂ 外的 255 个字形名都是 `uni<CP>.stix`、∂ 仍是 Gowun 设计；整区 `bbox` 满足同一个 `Transform(scale=907/900, dy=成品数学轴−scale×259)`；− 与 + 的中心差 ≤ 4 单位；∑ 顶边高于汉字体高；∣ 体高等于汉字体高（±2）。
+- 全角 ASCII 覆盖 94/94，GB2312 非汉字缺口 290 → 70（开 `--chillkai-digits` 后 50）。
 - 开 `--chillkai-gentium-symtab` 时：U+2500–257F 覆盖 128/128、全部 advance = 1000、墨迹不越出 `−150…850` × `0…1000`；`─ │ ┼` 必须正好贴到格子四边，相邻格连线不断。
 - 制表符连通性：按 1 em 行距渲染 2×2 表后数连通域，细线 / 粗线各 1 块、双线 5 块（外圈 1 + 每格内环 4），任一线型块数变多即为断开。
 - 用 `src/FontRender` 出「西文 + 数字 + 西文标点」「全角形式」「中文标点 + 汉字混排」三组样张，重点确认中文标点收紧 15%、书名号半字宽、制表符断线、数字比例宽是否可接受。
@@ -204,41 +210,73 @@ Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` �
 
 早期方案让 `external/simonetta` 的 Simonetta Regular 提供 10 个等高数字，缩放 `646/1391 ≈ 0.4644`（对齐 Alegreya 大写高度），Simonetta 没有 ttx 之外的二进制，构建前用 `TTFont.importXML` 组装。现在数字统一取 Gowun，该方案只在显式传 `--simonetta` 时启用，用于对比或用旧数字方案出样张；启用时才在 `name` ID 0 追加 `Copyright (c) 2011, BrownFox (www.brownfox.org), with Reserved Font Name "Simonetta"`。
 
-## 第三来源：ChillKai（补字，默认关闭）
+## 第三来源：ChillKai（带圈带点数字，默认关闭）
 
-ChillKai（`external/Chillkai-release/ChillKai/ChillKai.ttf`，upem 1000）只做一件事：`--chillkai-gentium-numath` 补字（只填空位、不覆盖）。它的制表符**不再使用**（见下节：「曾经用过 ChillKai 制表符」）。
+ChillKai（`external/Chillkai-release/ChillKai/ChillKai.ttf`，upem 1000）只做一件事：`--chillkai-digits` 补入 30 个带圈带点数字（只填空位、不覆盖）。它的制表符**不再使用**（见下节），数学运算符**也不再使用**（整区改由 STIX Two Math 提供，见「第四来源」）。
 
-### 补字：带圈带点数字 + 数学运算符（`--chillkai-gentium-numath`）
+### 补字：带圈带点数字（`--chillkai-digits`）
 
-zhuque 与 Gowun 都没有的两块码位由 ChillKai 补齐，两块合并在**同一个开关**里：
+zhuque 与 Gowun 都没有的两块码位由 ChillKai 补齐：
 
 | 组 | 码位 | 数量 | 落地方式 |
 |---|---|---|---|
 | 带圈数字 ⓵–⓾ | U+24F5–U+24FE | 10 | 对齐成品 ① 的外径与圆心 |
 | 带点数字 ⒈–⒛ | U+2488–U+249B | 20 | 对齐成品数字的体高与底边 |
-| 数学运算符缺口 | U+2200–U+22FF 中成品没有的 | 208 | 对齐成品已有数学符号的体高中位数与底边中位数 |
 
-**只补空位，不覆盖**：`apply_chillkai_numath()` 逐码位先看合并后 cmap，已有的一律跳过，所以 zhuque / Gowun 永远优先，ChillKai 只填两者都缺的部分。成品该区块原有 48 个数学符号（来自 Gowun），补完后 U+2200–22FF 覆盖 256/256。
+**只补空位，不覆盖**：`apply_chillkai_digits()` 逐码位先看合并后 cmap，已有的一律跳过，所以 zhuque / Gowun 永远优先。
 
-**参数在构建时反解，不写死**（`_chillkai_anchors()`）：
+**参数在构建时反解，不写死**（`_chillkai_anchors()`，只剩两个锚点）：
 
 | 组 | 参照 | 实测 scale | 实测 dy |
 |---|---|---|---|
 | ⒈–⒛ | 成品 `1`（U+0031）的 yMin/yMax | 1.0510 | 9.02 |
 | ⓵–⓾ | 成品 `①`（U+2460）的外径与中心 | 1.1803 | −87.13 |
-| 数学运算符 | 成品 U+2200–22FF 已有字形的 `_body_median()` | 1.0894 | 8.86 |
 
-字宽照 ChillKai 原值（数字恒 1000；数学符号多数 1000，少数 439 / 513），轮廓在字身内水平居中。落地后 ⒈ 落到 `−12…648` 与成品 `1` 同框，⓵ 落到 `−191…732`、外径 923 与 `①` 完全同框，数学符号体中位数 577.0 / 底 5.0（对照原有 48 个：577.0 / 4.5）。
+字宽照 ChillKai 原值（数字恒 1000），轮廓在字身内水平居中。落地后 ⒈ 落到 `−12…648` 与成品 `1` 同框，⓵ 落到 `−191…732`、外径 923 与 `①` 完全同框。
 
 新增字形命名 `uni<CP>.chillkai`，同时同步 `glyphOrder`、`glyf`、`hmtx` 与全部 cmap 子表（format 4/12 均能承载 BMP）。启用时 `name` ID 0 前置 `Copyright (c) 2018-2022 ChillType (ChillKai).`（该字体 name ID 13 允许在 OGDL 1.0 与 SIL OFL 1.1 之间二选一，仓库内 `external/Chillkai-release/` 带 OFL 文本）。
 
-已知副作用（实测，接受）：
+顺带效果：GB2312 缺口从 70 降到 50（补上 ⒈–⒛）。剩下 50 个（々、㈠–㈩、Ⅺ Ⅻ、ㄅ–ㄩ）ChillKai 其实全都有，但不在本开关的码区内；若要把开关扩成「GB2312 缺口兜底」，只需再加这几个小区间。
 
-- U+2226 ∦ 的字身只有 513，缩放后墨迹比字身宽约 23 单位；它是这批里唯一的窄字身数学符号。
-- 10 个字形下缘低于 `hhea` descent −150（最低 ∦ 约 −257），与成品 `①` 已到 −191 属同一类既有现象，不是新增缺陷。
-- 数学符号多数字宽 1000，与 Gowun 那 48 个的 612 半角宽并存；这是 ChillKai 自身设计，未改动。
+**曾经用过 ChillKai 补数学运算符（已废除）**：早期版本用同一个开关（`--chillkai-gentium-numath`）把 U+2200–22FF 缺的 208 个码位从 ChillKai 补进来，按当时成品已有的 48 个 Gowun 数学符号的体高中位数/底边中位数定标（scale 1.0894、dy 8.86）。该做法把两套设计（Gowun 的 48 个 + ChillKai 的 208 个）混在同一区里，笔画风格与纵向比例都不统一，现整区改为 STIX Two Math，开关收窄为 `--chillkai-digits`。
 
-顺带效果：GB2312 缺口从 82 降到 58（补上 ∷≌≮≯ 与 ⒈–⒛ 共 24 个）。剩下 58 个（ⅪⅫ、┄–┋、々、ㄅ–ㄩ、㈠–㈩）ChillKai 其实全都有，但不在本开关的两个码区内；若要把开关扩成「GB2312 缺口兜底」，只需再加这三个小区间。
+## 第四来源：STIX Two Math（数学运算符区 U+2200–22FF，默认开启）
+
+数学运算符整区改由 STIX Two Math 提供：源为 `external/stixfonts/source/STIXTwoMath.ufo`（upem 1000、6,760 字形、本区 256 个码位全覆盖），构建时经 `FontCompiler.compile_ufo_to_ttf()` 编成 `build/work/FulinSemiFang/inputs/STIXTwoMath.ttf`，mtime 缓存（UFO 目录、`fontinfo.plist`、`glyphs/` 任一更新即重编）。
+
+- **整区替换，不做缺口补齐**：U+2200–22FF 的 256 个码位全部按 STIX 设计落位（Gowun 在本区实有 47 个，其中 46 个被顶掉、缺的 209 个补齐），255 个走 STIX、1 个留 Gowun。
+- **U+2202 ∂ 取 Gowun**：该码位保留 Gowun 设计（`STIX_GOWUN_EXCEPTIONS`）。
+- **位置**：`apply_stix_math()` 在 Gowun 变换与 Simonetta、ChillKai 数字之后，制表符与 GSUB 剪枝之前。
+- 新增字形命名 `uni<CP>.stix`，同步 `glyphOrder`、`glyf`、`hmtx` 与 cmap 子表；`advance = round(STIX advance × scale)`。
+- 启用时 `name` ID 0 前置 `Copyright 2001-2021 The STIX Fonts Project Authors (https://github.com/stipub/stixfonts)`。
+- **编译约束**：源 UFO 轮廓含 `qcurve` 段，`booleanOperations` 不支持，`compile_ufo_to_ttf(..., compile_options={"removeOverlaps": False})` 是能编通的配置（6,760 字形约 32–33 s、峰值内存约 88 MB、14 批 × 500）。
+- **字宽**：照 STIX 原值乘同一个 `scale`（`advance = round(STIX advance × scale)`）；多数数学符号 726（源 720），∑ 943、∣ 274，∂ 仍取 Gowun 的 490。整区共 49 档字宽，比例宽度而非统一半角。
+
+### 定标：与汉字高度对齐，按数学轴定 dy
+
+参照组只取通高竖线 ∣ ∤ ∥ ∦（U+2223–U+2226）。它们是行高记号（0.90 em 通高），不是大写字母记号，所以整区的缩放问的是「这一组竖线该跟汉字一样高，还是跟大写 H 一样高」：
+
+| 量 | 实测 |
+|---|---|
+| 参照竖线体高（STIX） | 900（y −194…706，四条竖线完全同框） |
+| 汉字体高中位（成品） | 907（顶 800 / 底 −107） |
+| 大写 H 高（成品） | 655（yMax 643、yMin −12，与 `sCapHeight` 643 同源） |
+| 判定 | 900 距 907 差 7，距 655 差 245 → **与汉字高度对齐** |
+| `scale` | 907 / 900 = 1.007778 |
+
+若按 H 定标，`scale` 只有 0.7278（655 / 900），∑（1030）、⋀（1046）、∫（953）会整块缩掉约 28%，算式中的大运算符反而矮于汉字，明显不成立。∑ 本身超出汉字高度，只作校验不作参照：`STIX_AXIS_REFS` 取 + − = ÷ × 五个符号定轴，不用 ∑。
+
+`dy` 不对齐外框，而是把数学轴（横线高度）对到成品已有的数学轴：
+
+```
+dy = 成品数学轴 − scale × STIX 数学轴 = 287 − 1.007778 × 259 ≈ 26
+```
+
+成品数学轴 287 取 Gowun 的 `+ − = ÷ ×` 五个字形中心的中位（+ 284.5、− 287、= 282.5、× 289.5、÷ 292）；STIX 侧同为这五个码位的中心中位 259。
+
+**反证（按外框对齐会错位）**：若要求 STIX 竖线顶底与汉字外框 800/−107 重合，`dy` 要抬到 +88.5；此时 STIX 的 `−`（原 225…293）被抬到 315…384、中心 349.5，而成品 `+`（63…506）中心只有 284.5，减号比加号高 65 单位，`a + b − c = d` 里一眼就能看出错位。按数学轴对齐后两者只差 2.5 单位。
+
+落位实测（`tmp/semifang-stix/dist-full`）：∣ −170…737（高 907，正好等于汉字体高）、⋀ −241…813、⋂ −236…828、⋃ −247…818、∑ −224…814、∫ −202…759、⋿ −137…709、≤ −81…654、− 253…321（中心 287）、∂ −26…638（Gowun 设计）。
 
 ### 制表符整区：改由 LXGW WenKai 提供（`--lxgw-symtab`，默认开启）
 
@@ -271,12 +309,14 @@ Gowun 的制表符**根本没法用来制表**：字宽 942 而不是 1 em，格
 | Zhuque Fangsong（朱雀仿宋） | 1 | Regular（仅此一个） | 0 |
 | Gowun-Batang | 2 | Regular、Bold | 0 |
 | Simonetta | 4 | Regular、Italic、Black(900)、BlackItalic | 2 |
+| STIX Two Math | 1 | Regular | 0 |
 
 统计依据：
 
 - `external/zhuque/src/ZhuqueFangsong.glyphspackage/fontinfo.plist`：`fontMaster` 仅一个 master（`id = m01; name = Regular`），无 `instances`，即上游只发布 Regular 单字重（预览测试版，versionMinor 212）。
 - `external/Gowun-Batang/sources/GowunBatang.glyphs`：`instances` 段仅 Regular（`interpolationWeight = 60`）与 Bold（`interpolationWeight = 95; weightClass = Bold`），无 `isItalic`/`italicAngle`/`linkStyle`；导出目录 `fonts/ttf` 只有这两个 TTF。
 - `external/simonetta/METADATA.json`：`fonts` 段四项 —— Regular、Italic、Black、BlackItalic。
+- `external/stixfonts/source/STIXTwoMath.ufo/fontinfo.plist`：只有一个 master（Regular），无斜体；数学字体按 OpenType MATH 的用法只出单一字重。
 
 ## 结论：FulinSemiFang 只做 Regular
 
@@ -313,9 +353,11 @@ zhuque 上游只有 Regular、不提供斜体，FulinSemiFang 作为以 zhuque �
 
 ## CI 与发版（`.github/workflows/fulin-semifang.yml`）
 
-- **路径门禁**：`src/FulinSemiFang/**`、`src/FontCompiler/**`、本 workflow 与 `setup-font-build`、以及 `external/zhuque`、`external/Gowun-Batang`、`external/Alegreya`、`external/fontmake`、`external/glyphsLib`、`external/LxgwWenKai`。只改文档、样张、日志不触发。`external/simonetta` 已退出默认链路，不再触发。
-- **子模块门禁**：checkout 后 sparse-checkout 只取 `Gowun-Batang` 的 `sources/GowunBatang.zip` 与 `OFL.txt`（`fonts/ttf/` 不再进工作区）、`LxgwWenKai` 的 `fonts/TTF/LXGWWenKai-Regular.ttf` 与 `OFL.txt`，并断言 `ZhuqueFangsong.glyphspackage`、`GowunBatang.zip`、`Alegreya/OFL.txt`、`LXGWWenKai-Regular.ttf`（> 2000 万字节）存在。
-- **采纳门禁**：先断言 `build/inputs/GowunBatang-Regular.ttf` 存在（证明 donor 是本次源码编译产物、不是上游成品），再用与构建相同的 `is_donor_glyph()` 与 `_donor_scale()` 从源重算（不写死 1,227 与 0.9422），逐个比对成品中采纳码位的 `advance`/`lsb`/`xMin`、断言 `glyf` 指令为 0、U+3000 为 1000，并检查不存在「源采纳、目标非采纳」的 GSUB 映射。制表符整区另设门禁：128 个齐全、字宽 1000、横笔 y 中心在 em 中心、竖笔 x 中心在半 em，且构建日志必须出现「制表符：从 LXGW WenKai 引入 128 个」。
+- **路径门禁**：`src/FulinSemiFang/**`、`src/FontCompiler/**`、本 workflow 与 `setup-font-build`、`external/stixfonts` 与 `external/stixfonts/**`、以及 `external/zhuque`、`external/Gowun-Batang`、`external/Alegreya`、`external/fontmake`、`external/glyphsLib`、`external/LxgwWenKai`。只改文档、样张、日志不触发。`external/simonetta` 已退出默认链路，不再触发。
+- **子模块门禁**：checkout 后 sparse-checkout 只取 `Gowun-Batang` 的 `sources/GowunBatang.zip` 与 `OFL.txt`（`fonts/ttf/` 不再进工作区）、`LxgwWenKai` 的 `fonts/TTF/LXGWWenKai-Regular.ttf` 与 `OFL.txt`、`stixfonts` 的 `source/STIXTwoMath.ufo/` 与 `OFL.txt`，并断言 `ZhuqueFangsong.glyphspackage`、`GowunBatang.zip`、`Alegreya/OFL.txt`、`LXGWWenKai-Regular.ttf`（> 2000 万字节）、`source/STIXTwoMath.ufo/fontinfo.plist`、`source/STIXTwoMath.ufo/glyphs/contents.plist`、`stixfonts/OFL.txt` 存在。
+- **采纳门禁**：先断言 `build/inputs/GowunBatang-Regular.ttf` 与 `build/inputs/STIXTwoMath.ttf` 存在（证明 donor 与 STIX 都是本次源码编译产物、不是上游成品），再用与构建相同的 `is_donor_glyph()` 与 `_donor_scale()` 从源重算（不写死 1,227 与 0.9422），逐个比对成品中采纳码位的 `advance`/`lsb`/`xMin`、断言 `glyf` 指令为 0、U+3000 为 1000，并检查不存在「源采纳、目标非采纳」的 GSUB 映射（STIX 区除 ∂ 外已在采纳阶段被视作非 Gowun）。
+- **STIX 门禁**：U+2200–22FF 覆盖 256/256；∂ 不是 `.stix`、其余 255 个都是 `.stix`；从 ∣ 反解出 `gate_scale` 与 `gate_dy` 后，整区逐字 `bbox` 与 `STIX bbox × gate_scale + gate_dy` 的偏差 ≤ 2；− 与 + 的中心差 ≤ 4；∑ 顶边高于汉字体高；∣ 体高与汉字体高持平（±2）。构建日志必须出现「从源码编译 STIX Two Math（UFO）」与「数学符号：U+2200–22FF 整区换 STIX Two Math 255 个」。
+- **制表符门禁**：128 个齐全、字宽 1000、横笔 y 中心在 em 中心、竖笔 x 中心在半 em，且构建日志必须出现「制表符：从 LXGW WenKai 引入 128 个」。
 - **发版模型**：PR 只构建与跑门禁；`main` push 与手动触发才发版。发版标题 `FulinSemiFang YYYY-MM-DDThh:mm:ssZ`（UTC），tag 为 `fulinsemifang-YYYYMMDDThhmmssZ`，时间戳在流程第一步生成。
-- **发版资产**：只有 `FulinSemiFang-Regular.zip`（内含成品 TTF）。
+- **发版资产**：只有 `FulinSemiFang-Regular.zip`（内含成品 TTF）。许可原文 staging 到 `dist/licenses/`，STIX Two Math 用 `external/stixfonts/OFL.txt`。
 - **并发**：`cancel-in-progress: false`，避免发版中途被取消。

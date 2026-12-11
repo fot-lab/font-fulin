@@ -1,4 +1,4 @@
-"""编译流水线：Glyphs -> UFO -> 骨架 -> 分批轮廓 -> 合并输出。
+"""编译流水线：源（Glyphs / UFO）-> 骨架 -> 分批轮廓 -> 合并输出。
 
 约束：原子性（写临时文件后 os.replace）、幂等（阶段产物已存在则复用）、
 状态记录集中在该模块。
@@ -161,8 +161,6 @@ def compile_glyphs_to_ttf(
     glyphs_path = Path(glyphs_path).resolve()
     output_path = Path(output_path).resolve()
     work_dir = Path(work_dir).resolve() if work_dir else output_path.parent / "work"
-    options = dict(DEFAULT_COMPILE_OPTIONS)
-    options.update(compile_options or {})
 
     started = time.perf_counter()
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -175,7 +173,56 @@ def compile_glyphs_to_ttf(
             f"本工具当前只处理单 master，实际 {len(ufo_paths)} 个：{ufo_paths}"
             "（多 master 源请用 instance= 指定实例）"
         )
-    ufo_path = ufo_paths[0]
+
+    return _compile_ufo_to_ttf(
+        ufo_paths[0],
+        output_path,
+        batch_size,
+        dict(compile_options or {}),
+        log,
+        started,
+    )
+
+
+def compile_ufo_to_ttf(
+    ufo_path,
+    output_path,
+    work_dir=None,
+    batch_size: int = 500,
+    compile_options: dict | None = None,
+    logger: logging.Logger | None = None,
+) -> Path:
+    """把 UFO 源直接编译为 TTF，返回输出路径（跳过 Glyphs→UFO 阶段）。
+
+    UFO 没有实例概念，一个 UFO 就是一个 master；多 master 源请先用
+    designspace + 实例化工具落成单 master UFO。``work_dir`` 仅用于统一签名，
+    UFO 源不再产生中间 UFO，因此不会写入任何文件。
+    """
+    log = logger or logging.getLogger(__name__)
+    ufo_path = Path(ufo_path).resolve()
+    if not ufo_path.exists():
+        raise FileNotFoundError(f"UFO source not found: {ufo_path}")
+    return _compile_ufo_to_ttf(
+        ufo_path,
+        Path(output_path).resolve(),
+        batch_size,
+        dict(compile_options or {}),
+        log,
+        time.perf_counter(),
+    )
+
+
+def _compile_ufo_to_ttf(
+    ufo_path: Path,
+    output_path: Path,
+    batch_size: int,
+    compile_options: dict,
+    log: logging.Logger,
+    started: float,
+) -> Path:
+    """单 master UFO -> 骨架 -> 分批轮廓 -> PostProcessor，落盘输出 TTF。"""
+    options = dict(DEFAULT_COMPILE_OPTIONS)
+    options.update(compile_options or {})
 
     log.info("构造轻量 UFO（空轮廓）")
     stage_started = time.perf_counter()

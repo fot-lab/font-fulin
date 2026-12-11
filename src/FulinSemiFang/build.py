@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build FulinSemiFang (Regular only) by replacing Zhuque's Latin, digits and
-symbols with Gowun Batang, and adding Gowun Batang Hangul.
+symbols with Gowun Batang, adding Gowun Batang Hangul, and taking the whole
+mathematical-operator block from STIX Two Math.
 
 Zhuque Fangsong is compiled from its Glyphs source with ``src/FontCompiler``
 (batched, low peak memory) unless a prebuilt TTF is supplied via ``--base``.
@@ -8,6 +9,10 @@ Every non-Hangul Gowun glyph (Latin letters, digits, punctuation, symbols,
 fullwidth forms, spaces) plus Gowun's Hangul is extracted with
 ``FontCompiler.extract_ttf`` (streaming, low memory) and either appended or
 redrawn in place via ``FontCompiler.append_ttf``.
+
+STIX Two Math is compiled from its UFO source with
+``FontCompiler.compile_ufo_to_ttf`` and then supplies U+2200--22FF as a whole
+block; only U+2202 (∂) stays Gowun's.
 
 Every adopted Gowun glyph rides on one shared conversion, described by
 ``(scale, baseline, offset_han, offset_lat)``: ``scale`` comes from the Hangul
@@ -59,11 +64,27 @@ DEFAULT_GOWUN_REGULAR = (
 """Upstream prebuilt TTF, kept only as the ``--regular`` offline fallback."""
 GOWUN_INSTANCE = "Regular"
 DEFAULT_SIMONETTA = REPO_ROOT / "external" / "simonetta" / "Simonetta-Regular.ttf.ttx"
-# ChillKai：第三个来源，只补 zhuque 与 Gowun 都没有的两类码位——带圈带点数字
-# （⓵–⓾ U+24F5–24FE、⒈–⒛ U+2488–249B）与数学运算符区（U+2200–U+22FF）的缺口。
+# ChillKai：第三个来源，只补 zhuque 与 Gowun 都没有的带圈带点数字
+# （⓵–⓾ U+24F5–24FE、⒈–⒛ U+2488–249B）。数学运算符区不再取它。
 DEFAULT_CHILLKAI = REPO_ROOT / "external" / "Chillkai-release" / "ChillKai" / "ChillKai.ttf"
 CHILLKAI_DIGIT_RANGES = ((0x2488, 0x249B), (0x24F5, 0x24FE))
-CHILLKAI_MATH_RANGE = (0x2200, 0x22FF)
+# 数学运算符整区 U+2200–22FF 由 STIX Two Math 提供（UFO 源码编译），整区替换；
+# ∂ U+2202 取 Gowun 的设计。
+DEFAULT_STIX_MATH = REPO_ROOT / "external" / "stixfonts" / "source" / "STIXTwoMath.ufo"
+STIX_MATH_RANGE = (0x2200, 0x22FF)
+STIX_GOWUN_EXCEPTIONS = (0x2202,)
+STIX_COPYRIGHT = (
+    "Copyright 2001-2021 The STIX Fonts Project Authors "
+    "(https://github.com/stipub/stixfonts)"
+)
+# 纵向参照：∣ ∤ ∥ ∦ 在 STIX 里是 0.90 em 的通高竖线（行高记号），与汉字字面同量级，
+# 用它换算缩放；⋀⋁⋂⋃⋿ 是同位大符号，只用来核对落位够不够高。
+# ∑ ∏ 一类大运算符本身就超过字面高度，不参与定值。
+STIX_BAND_REFS = (0x2223, 0x2224, 0x2225, 0x2226)
+STIX_OVERSHOOT_REFS = (0x22C0, 0x22C1, 0x22C2, 0x22C3, 0x22FF)
+# 数学轴参照：这几个符号在 STIX 里墨迹严格居中于数学轴，也是成品里 + − = ÷ ×
+# 所在的同一条轴；整块按轴落位，算式里的 − 才不会比 + 高半格。
+STIX_AXIS_REFS = (0x002B, 0x2212, 0x003D, 0x00F7, 0x00D7)
 # 制表符整区 U+2500–257F 从 LXGW WenKai 引入（不取 Gowun，也不取 ChillKai）：Gowun 的
 # 格子 942 见方、1 em 下会断；ChillKai 的制表符是从全字库正楷体整区搬来的，其中若干字
 # （如 ╴）本身画错，任何对齐/归一都救不回来。LXGW WenKai 的 128 格按 1000 见方自己画，
@@ -316,6 +337,42 @@ def compile_gowun_regular(
         batch_size=batch_size,
         logger=logger,
         instance=instance,
+    )
+
+
+def compile_stix_math(
+    source: Path, work_root: Path, batch_size: int, logger: logging.Logger
+) -> Path:
+    """Compile STIX Two Math from its UFO source into a TTF, cached under inputs.
+
+    The UFO is a single master with 6,760 glyphs and no feature code. Its
+    contours are already final artwork with quadratic segments, so overlap
+    removal is switched off: ``booleanOperations`` rejects ``qcurve`` segments,
+    and the source carries no overlapping contours to union away.
+
+    ``_is_fresh`` compares mtimes against the UFO directory, ``fontinfo.plist``
+    and ``glyphs/``; a submodule update rewrites those, so a changed source
+    triggers a rebuild.
+    """
+    if not source.is_dir():
+        raise FileNotFoundError(f"STIX Two Math UFO not found: {source}")
+    target = work_root / "inputs" / "STIXTwoMath.ttf"
+    sources = (source, source / "fontinfo.plist", source / "glyphs")
+    if _is_fresh(target, sources):
+        logger.info("复用 STIX Two Math 源编译产物：%s", target)
+        return target
+
+    if str(SRC_DIR) not in sys.path:
+        sys.path.insert(0, str(SRC_DIR))
+    from FontCompiler import compile_ufo_to_ttf  # noqa: PLC0415
+
+    logger.info("从源码编译 STIX Two Math（UFO）：%s → %s", source, target)
+    return compile_ufo_to_ttf(
+        source,
+        target,
+        batch_size=batch_size,
+        compile_options={"removeOverlaps": False},
+        logger=logger,
     )
 
 
@@ -906,16 +963,14 @@ class ChillKaiAnchor(NamedTuple):
 
 
 def _chillkai_anchors(
-    font: TTFont, source: TTFont, taken: set[int]
-) -> tuple[ChillKaiAnchor, ChillKaiAnchor, ChillKaiAnchor]:
-    """Derive all three anchors from references the merged font already has.
+    font: TTFont, source: TTFont
+) -> tuple[ChillKaiAnchor, ChillKaiAnchor]:
+    """Derive both digit anchors from references the merged font already has.
 
     ``⒈–⒛`` are lining "数字 + 句点" pairs, so they are matched to the merged
     digits (same height, same bottom). ``⓵–⓾`` are digits inside a circle, so
     they are matched to the merged ① (same outer diameter, same centre height).
-    ``U+2200–U+22FF`` gaps are matched to the math operators the merged font
-    already carries: same median ink height, same median ink bottom. Nothing is
-    hardcoded: every factor is measured at build time.
+    Nothing is hardcoded: every factor is measured at build time.
     """
     merged_cmap = font.getBestCmap()
     merged_set = font.getGlyphSet()
@@ -941,41 +996,21 @@ def _chillkai_anchors(
     scale_circle = (ring[3] - ring[1]) / (circle[3] - circle[1])
     dy_circle = (ring[1] + ring[3]) / 2 - (circle[1] + circle[3]) / 2 * scale_circle
 
-    lo, hi = CHILLKAI_MATH_RANGE
-    have_top, have_bottom = _body_median(font, lambda cp: lo <= cp <= hi)
-    new_top, new_bottom = _body_median(source, lambda cp: cp in taken)
-    scale_math = (have_top - have_bottom) / (new_top - new_bottom)
-    dy_math = have_bottom - new_bottom * scale_math
-
     return (
         ChillKaiAnchor(scale_period, dy_period, True, "⒈–⒛：对齐成品数字的体高与底边"),
         ChillKaiAnchor(scale_circle, dy_circle, True, "⓵–⓾：对齐成品 ① 的外径与圆心"),
-        ChillKaiAnchor(
-            scale_math,
-            dy_math,
-            True,
-            "数学运算符：对齐成品已有数学符号的体高中位数与底边中位数",
-        ),
     )
 
 
-def apply_chillkai_numath(
+def apply_chillkai_digits(
     font: TTFont, source_path: Path, logger: logging.Logger
 ) -> list[int]:
-    """Fill the codepoints both zhuque and Gowun lack from ChillKai.
+    """Fill the circled and dated digits both zhuque and Gowun lack from ChillKai.
 
-    Two families only, and only where the merged font is still empty:
-
-    ``⓵–⓾`` / ``⒈–⒛``
-        circled and dated digits. Each group rides its own anchor (see
-        :func:`_chillkai_anchors`) so it lines up with the ① and the digits the
-        merged font already carries; the advance stays at ChillKai's 1 em and
-        the outline is centred in it.
-    ``U+2200–U+22FF`` gaps
-        math operators. One anchor for the whole group, measured against the
-        math operators the merged font already has (median ink height and
-        median ink bottom); the advance stays at ChillKai's own value, which is
-        full width for most of these glyphs.
+    ``⓵–⓾`` / ``⒈–⒛`` only, and only where the merged font is still empty. Each
+    group rides its own anchor (see :func:`_chillkai_anchors`) so it lines up
+    with the ① and the digits the merged font already carries; the advance stays
+    at ChillKai's 1 em and the outline is centred in it.
 
     Returns the codepoints that were appended.
     """
@@ -993,26 +1028,14 @@ def apply_chillkai_numath(
         order = font.getGlyphOrder()
         taken = set(order)
 
-        gap_math = {
-            cp
-            for cp in range(CHILLKAI_MATH_RANGE[0], CHILLKAI_MATH_RANGE[1] + 1)
-            if cp not in merged_cmap and cp in chill_cmap
-        }
-        period_anchor, circle_anchor, math_anchor = _chillkai_anchors(
-            font, source, gap_math
-        )
-        jobs: list[tuple[int, ChillKaiAnchor, str]] = []
+        period_anchor, circle_anchor = _chillkai_anchors(font, source)
+        jobs: list[tuple[int, ChillKaiAnchor]] = []
         for lo, hi in CHILLKAI_DIGIT_RANGES:
             anchor = period_anchor if (lo, hi) == CHILLKAI_DIGIT_RANGES[0] else circle_anchor
-            jobs.extend((cp, anchor, "digit") for cp in range(lo, hi + 1))
-        jobs.extend(
-            (cp, math_anchor, "math")
-            for cp in range(CHILLKAI_MATH_RANGE[0], CHILLKAI_MATH_RANGE[1] + 1)
-        )
+            jobs.extend((cp, anchor) for cp in range(lo, hi + 1))
 
         added: list[int] = []
-        by_group = {"digit": 0, "math": 0}
-        for cp, anchor, group in jobs:
+        for cp, anchor in jobs:
             donor_name = chill_cmap.get(cp)
             if donor_name is None or cp in merged_cmap:
                 continue
@@ -1037,22 +1060,193 @@ def apply_chillkai_numath(
             )
             merged_cmap[cp] = name
             added.append(cp)
-            by_group[group] += 1
 
         font.setGlyphOrder(order)
         logger.info(
-            "ChillKai：补入带圈带点数字 %d 个（⒈–⒛ s=%.4f dy=%.2f；⓵–⓾ s=%.4f dy=%.2f）、"
-            "数学运算符 %d 个（s=%.4f dy=%.2f，advance 照 ChillKai）",
-            by_group["digit"],
+            "ChillKai：补入带圈带点数字 %d 个（⒈–⒛ s=%.4f dy=%.2f；⓵–⓾ s=%.4f dy=%.2f）",
+            len(added),
             period_anchor.scale,
             period_anchor.dy,
             circle_anchor.scale,
             circle_anchor.dy,
-            by_group["math"],
-            math_anchor.scale,
-            math_anchor.dy,
         )
         return added
+    finally:
+        source.close()
+
+
+class StixMathAnchor(NamedTuple):
+    """STIX Two Math 整块的落地参数，以及推导它们时量到的那几个数。"""
+
+    scale: float
+    dy: float
+    band_height: float
+    """参照组 ∣ ∤ ∥ ∦ 的墨迹高度中位（STIX 里为 0.90 em）。"""
+    han_body: float
+    cap_height: float
+    axis: float
+    """成品数学轴（+ − = ÷ × 墨迹中心的中位）。"""
+    source_axis: float
+    """STIX 自己的数学轴（同样的参照组）。"""
+    target: str
+    """这一版按哪一个高度定标：``han`` 或 ``cap``。"""
+
+
+def _stix_math_anchor(
+    font: TTFont, source: TTFont, logger: logging.Logger
+) -> StixMathAnchor:
+    """Derive the scale and vertical offset for the whole U+2200–22FF block.
+
+    高度：拿 ∣ ∤ ∥ ∦ 的墨迹高度当中位参照（STIX 把它们画成 0.90 em 的通高竖线，
+    是「行高」记号，不是大写字母那种字高记号；⋀⋁⋂⋃ 与 ⋿ 只作旁证，∑ ∏ 本身超过
+    字面高度、不参与定值）。参照高度离汉字体高近就对汉字对齐，离成品 H 高近就按
+    大写高对齐——两者差 252 单位，选错会整块缩掉近三成。
+
+    竖向：参照组在 STIX 里正好以数学轴为中心（∣ 的墨迹中心 256 ≈ 轴 259），成品
+    的 + − = ÷ × 也压在一条轴上。整块按这条轴落位，算式里换用 STIX 的 − 才不会
+    比 Gowun 的 + 高出半格；若改按汉字字面（−107…800）对齐，− 要抬 88 单位，中心
+    比 + 高 65 单位，算式里直接错位（实测）。
+    """
+    merged_set = font.getGlyphSet()
+    source_set = source.getGlyphSet()
+    merged_cmap = font.getBestCmap()
+    source_cmap = source.getBestCmap()
+
+    def bounds(cmap, glyph_set, cp: int, side: str) -> tuple[int, int, int, int]:
+        name = cmap.get(cp)
+        if name is None:
+            raise RuntimeError(f"{side}缺参照码位 U+{cp:04X}，无法确定 STIX 落地参数")
+        found = _outline_bounds(glyph_set, name)
+        if found is None:
+            raise RuntimeError(f"{side} U+{cp:04X} 是空字形，不能当参照")
+        return found
+
+    def center(cmap, glyph_set, cp: int, side: str) -> float:
+        box = bounds(cmap, glyph_set, cp, side)
+        return (box[1] + box[3]) / 2
+
+    band = statistics.median(
+        bounds(source_cmap, source_set, cp, "STIX ")[3]
+        - bounds(source_cmap, source_set, cp, "STIX ")[1]
+        for cp in STIX_BAND_REFS
+    )
+    han_top, han_min = _body_median(font, lambda cp: 0x4E00 <= cp <= 0x9FFF)
+    han_body = han_top - han_min
+    cap_height = float(
+        bounds(merged_cmap, merged_set, 0x0048, "成品")[3]
+        - bounds(merged_cmap, merged_set, 0x0048, "成品")[1]
+    )
+
+    use_han = abs(band - han_body) < abs(band - cap_height)
+    target_height = han_body if use_han else cap_height
+    scale = target_height / band
+    logger.info(
+        "STIX 定标实测：参照组 ∣∤∥∦ 体高 %.0f；成品汉字体高 %.0f（→ scale %.4f）、"
+        "H 高 %.0f（→ scale %.4f）；取%s",
+        band,
+        han_body,
+        han_body / band,
+        cap_height,
+        cap_height / band,
+        "汉字高度" if use_han else "大写 H 高度",
+    )
+
+    axis = statistics.median(
+        center(merged_cmap, merged_set, cp, "成品")
+        for cp in STIX_AXIS_REFS
+        if cp in merged_cmap
+    )
+    source_axis = statistics.median(
+        center(source_cmap, source_set, cp, "STIX ")
+        for cp in STIX_AXIS_REFS
+        if cp in source_cmap
+    )
+    dy = axis - scale * source_axis
+
+    return StixMathAnchor(
+        scale=scale,
+        dy=dy,
+        band_height=band,
+        han_body=han_body,
+        cap_height=cap_height,
+        axis=axis,
+        source_axis=source_axis,
+        target="han" if use_han else "cap",
+    )
+
+
+def apply_stix_math(
+    font: TTFont, source_path: Path, logger: logging.Logger
+) -> list[int]:
+    """Replace the whole U+2200–22FF block with STIX Two Math.
+
+    Unlike the ChillKai fill it used to get, this is a *replacement*: the block
+    is one design from one source, so the 46 operators Gowun carried (∂ aside)
+    and the ones zhuque drew are all overwritten. The single exception is
+    U+2202 (∂), which stays Gowun's per the design brief.
+
+    Advance widths follow ``round(advance × scale)`` like every other adopted
+    glyph; no per-glyph tracking or narrowing is applied.
+    """
+    source = TTFont(str(source_path), lazy=True)
+    try:
+        upem_source = source["head"].unitsPerEm
+        upem_merged = font["head"].unitsPerEm
+        if upem_source != upem_merged:
+            raise RuntimeError(
+                f"STIX Two Math upem {upem_source} 与成品 {upem_merged} 不同，"
+                "替换前需先换算坐标"
+            )
+        anchor = _stix_math_anchor(font, source, logger)
+        transform = Transform(anchor.scale, 0, 0, anchor.scale, 0, anchor.dy)
+        src_set = source.getGlyphSet()
+        src_cmap = source.getBestCmap()
+        merged_cmap = font.getBestCmap()
+        order = font.getGlyphOrder()
+        taken = set(order)
+
+        installed: list[int] = []
+        missing: list[int] = []
+        for cp in range(STIX_MATH_RANGE[0], STIX_MATH_RANGE[1] + 1):
+            if cp in STIX_GOWUN_EXCEPTIONS:
+                continue
+            donor_name = src_cmap.get(cp)
+            if donor_name is None:
+                missing.append(cp)
+                continue
+            glyph = _flat_glyph(src_set, donor_name, transform)
+            advance, _lsb = source["hmtx"][donor_name]
+            name = _append_outline(
+                font, glyph, cp, round(advance * anchor.scale), order, taken, ".stix"
+            )
+            merged_cmap[cp] = name
+            installed.append(cp)
+
+        font.setGlyphOrder(order)
+        keep = " ".join(f"U+{cp:04X}" for cp in STIX_GOWUN_EXCEPTIONS)
+        logger.info(
+            "数学符号：U+%04X–%04X 整区换 STIX Two Math %d 个（保留 Gowun：%s）；"
+            "定标 %s：参照组 ∣∤∥∦ 体高 %.0f → 目标 %.0f，scale=%.6f；"
+            "数学轴 %.1f（STIX 轴 %.1f），dy=%.3f",
+            STIX_MATH_RANGE[0],
+            STIX_MATH_RANGE[1],
+            len(installed),
+            keep,
+            "汉字体高" if anchor.target == "han" else "大写 H 高",
+            anchor.band_height,
+            anchor.han_body if anchor.target == "han" else anchor.cap_height,
+            anchor.scale,
+            anchor.axis,
+            anchor.source_axis,
+            anchor.dy,
+        )
+        if missing:
+            logger.warning(
+                "STIX Two Math 缺 %d 个数学符号：%s",
+                len(missing),
+                " ".join(f"U+{cp:04X}" for cp in missing[:12]),
+            )
+        return installed
     finally:
         source.close()
 
@@ -1287,6 +1481,7 @@ def set_metadata(
     revision: float,
     include_simonetta: bool = False,
     include_chillkai: bool = False,
+    include_stix: bool = False,
     extra_copyrights: Sequence[str] = (),
 ) -> None:
     family = "FulinSemiFang"
@@ -1296,6 +1491,8 @@ def set_metadata(
         prefixes.append(SIMONETTA_COPYRIGHT)
     if include_chillkai:
         prefixes.append(CHILLKAI_COPYRIGHT)
+    if include_stix:
+        prefixes.append(STIX_COPYRIGHT)
     prefixes.extend(extra_copyrights)
     copyright_text = " ".join([*prefixes, COPYRIGHT])
     names = {
@@ -1334,14 +1531,15 @@ def _finalize_merged(
     adopted_codepoints: list[int] | None = None,
     outline_donor: Path | None = None,
     chillkai_source: Path | None = None,
+    stix_source: Path | None = None,
     symtab_source: SymtabImport | None = None,
 ):
     """Build the transform callable passed to ``append_ttf``.
 
     Runs the shared Gowun scale for every adopted glyph, optional Simonetta
-    digits, the optional ChillKai digit/math fill, the box-drawing redraw,
-    feature neutralisation, Latin OS/2 metrics, missing-codepoint verification
-    and writes font metadata before save.
+    digits, the optional ChillKai digit fill, the STIX Two Math operator block,
+    the box-drawing redraw, feature neutralisation, Latin OS/2 metrics,
+    missing-codepoint verification and writes font metadata before save.
 
     ``outline_donor`` is the *full* Gowun Batang file: codepoints the base
     already carries are never extracted into the donor subset, so their
@@ -1356,8 +1554,11 @@ def _finalize_merged(
             # 可选旧方案：显式给出 --simonetta 时，Simonetta 数字覆盖 Gowun 数字。
             replace_simonetta_digits(font, digit_source, logger)
         if chillkai_source is not None:
-            # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字与数学运算符。
-            apply_chillkai_numath(font, chillkai_source, logger)
+            # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字。
+            apply_chillkai_digits(font, chillkai_source, logger)
+        if stix_source is not None:
+            # 数学运算符整区换成 STIX Two Math（∂ 除外），必须排在 Gowun 之后。
+            apply_stix_math(font, stix_source, logger)
         if symtab_source is not None:
             # 制表符整区从 LXGW WenKai 引入，只做 em 对齐，不与 Gowun / ChillKai 混用。
             apply_symtab(font, symtab_source, logger)
@@ -1383,6 +1584,7 @@ def _finalize_merged(
             revision,
             digit_source is not None,
             chillkai_source is not None,
+            stix_source is not None,
             (symtab_source.copyright,) if symtab_source is not None else (),
         )
         logger.info(
@@ -1493,17 +1695,36 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--chillkai-gentium-numath",
-        dest="chillkai_numath",
+        "--chillkai-digits",
+        dest="chillkai_digits",
         type=Path,
         nargs="?",
         const=DEFAULT_CHILLKAI,
         help=(
-            "从 ChillKai 补 zhuque 与 Gowun 都缺的两类码位，合并在同一个开关里："
-            "带圈带点数字 ⓵–⓾（U+24F5–24FE）、⒈–⒛（U+2488–249B），"
-            "以及数学运算符区 U+2200–U+22FF 的缺口。裸开关用仓库内 ChillKai.ttf，"
-            "也可显式给路径（legacy Simonetta 方案之外的第三来源）"
+            "从 ChillKai 补 zhuque 与 Gowun 都缺的带圈带点数字："
+            "⓵–⓾（U+24F5–24FE）、⒈–⒛（U+2488–249B）。裸开关用仓库内"
+            " ChillKai.ttf，也可显式给路径"
         ),
+    )
+    parser.add_argument(
+        "--stix-math",
+        dest="stix_math",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_STIX_MATH,
+        default=DEFAULT_STIX_MATH,
+        help=(
+            "数学运算符整区 U+2200–22FF 从 STIX Two Math 引入（默认开启，∂ U+2202 "
+            "仍取 Gowun）：由 UFO 源码编译成 TTF，整区替换。裸开关用仓库内"
+            " STIXTwoMath.ufo，也可显式给路径"
+        ),
+    )
+    parser.add_argument(
+        "--no-stix-math",
+        dest="stix_math",
+        action="store_const",
+        const=None,
+        help="数学运算符保留 Gowun 的（本区 Gowun 实有 47 个，其余仍空，仅供对照）",
     )
     parser.add_argument(
         "--lxgw-symtab",
@@ -1616,11 +1837,23 @@ def main(argv: list[str] | None = None) -> int:
     if simonetta_ttf is None:
         logger.info("数字取 Gowun（未指定 --simonetta，Simonetta 旧方案不启用）")
     chillkai_ttf = None
-    if args.chillkai_numath is not None:
-        chillkai_ttf = args.chillkai_numath.resolve()
+    if args.chillkai_digits is not None:
+        chillkai_ttf = args.chillkai_digits.resolve()
         if not chillkai_ttf.is_file():
             raise FileNotFoundError(f"ChillKai TTF not found: {chillkai_ttf}")
-        logger.info("启用 ChillKai 补字（带圈带点数字 + 数学运算符缺口）：%s", chillkai_ttf)
+        logger.info("启用 ChillKai 补字（带圈带点数字）：%s", chillkai_ttf)
+    stix_ttf = None
+    if args.stix_math is not None:
+        stix_path = args.stix_math.resolve()
+        stix_ttf = compile_stix_math(stix_path, work_root, args.batch_size, logger)
+        logger.info(
+            "启用 STIX Two Math：U+%04X–%04X 整区替换（保留 Gowun：%s）",
+            STIX_MATH_RANGE[0],
+            STIX_MATH_RANGE[1],
+            " ".join(f"U+{cp:04X}" for cp in STIX_GOWUN_EXCEPTIONS),
+        )
+    else:
+        logger.warning("--no-stix-math：数学运算符保留 Gowun 的，仅供对照")
     symtab_source = None
     if args.lxgw_symtab is not None:
         path = args.lxgw_symtab.resolve()
@@ -1669,6 +1902,7 @@ def main(argv: list[str] | None = None) -> int:
             adopted,
             donor_ttf,
             chillkai_ttf,
+            stix_ttf,
             symtab_source,
         ),
         logger=logger,

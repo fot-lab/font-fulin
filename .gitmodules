@@ -44,6 +44,12 @@
 	shallow = true
 	sparseCheckout = true
 	sparseCheckoutCone = false
+[submodule "external/stixfonts"]
+	path = external/stixfonts
+	url = ../../stipub/stixfonts
+	shallow = true
+	sparseCheckout = true
+	sparseCheckoutCone = false
 [submodule "external/libertinus"]
 	path = external/libertinus
 	url = ../../alerque/libertinus

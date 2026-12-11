@@ -87,15 +87,18 @@ git submodule update --init --depth 1 -- \
 
 ### 子模块内部的 sparse-checkout
 
-子模块拉下来后，如果某个字体只需要其中一小部分，就在该子模块内再收一次稀疏范围。目前只有 Gowun-Batang 这么做：
+子模块拉下来后，如果某个字体只需要其中一小部分，就在该子模块内再收一次稀疏范围。Gowun-Batang 与 stixfonts 这么做（LxgwWenKai 只取 Regular 那一个 TTF 与授权原文，同理）：
 
 ```bash
 git -C external/Gowun-Batang sparse-checkout set --no-cone '/sources/GowunBatang.zip' '/OFL.txt'
 test -f external/Gowun-Batang/sources/GowunBatang.zip
 test ! -e external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
+git -C external/stixfonts sparse-checkout set --no-cone '/source/STIXTwoMath.ufo/' '/OFL.txt'
+test -f external/stixfonts/source/STIXTwoMath.ufo/fontinfo.plist
 ```
 
 - 半方体只取 zip 形式的源码与授权：`sources/GowunBatang.zip`（14 MB，内含 `GowunBatang.glyphs` 114 MB）在构建时解压后编译 Regular 实例；`fonts/ttf/` 下的公开成品不再进工作区（断言它不存在）。
+- STIX Two Math 的稀疏范围是 UFO 源码目录与授权：`source/STIXTwoMath.ufo/`（约 11.6 MB）在构建时编成 `STIXTwoMath.ttf`。
 - 用 `--no-cone` 是为了能同时表达目录内的单个文件（`sources/GowunBatang.zip`）与根文件（`OFL.txt`）；cone 模式只接受目录。
 - 稀疏范围写在 `git submodule update` 之后，并断言成品 TTF 确实不存在，避免某次改动让成品悄悄回到链路里。
 - 注意：这是工作区裁剪，不是浅克隆裁剪；`.git` 里仍会存该子模块的完整对象（含 zip 与解压前的源）。需要连带宽一起省时再考虑 `--filter=blob:none`。
@@ -107,9 +110,10 @@ test ! -e external/Gowun-Batang/fonts/ttf/GowunBatang-Regular.ttf
 3. `git submodule update --init --depth 1 -- <本字体路径...>`。
 4. 对构建真正读取的文件/目录做 `test -f` / `test -d` 断言。
 5. 若使用 Glyphs 编译，调用 `verify_patches()`；否则跳过。
-6. 调用对应 `src/<字体>/build.py`，显式传输入路径与 `--output-dir dist`。
-7. 收集许可证到 `dist/licenses/`。
-8. `upload-artifact`，失败即报错。
+6. 调用对应 `src/<字体>/build.py`，显式传输入路径与 `--output-dir dist`；签名类字体还要传 `--log-file`，让"是否真的走了源码编译"可以被断言。
+7. 若该字体要求源码构建（如 FulinSemiFang），加一步 `Assert the product really came from source`：源已解包、`build/inputs/*.ttf` 是本次编出来的、日志里有源码编译与流式加载记录、没有 `--base` / `--regular` 回退痕迹。
+8. 收集许可证到 `dist/licenses/`。
+9. `upload-artifact`，失败即报错。
 
 ## 反模式
 

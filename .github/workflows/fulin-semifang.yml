@@ -2,7 +2,7 @@ name: Build FulinSemiFang
 
 # 门禁说明：
 # - 只在影响成品的内容变动时构建：FulinSemiFang/FontCompiler 源码、构建配置、
-#   上游子模块（zhuque / Gowun-Batang / Alegreya）。
+#   上游子模块（zhuque / Gowun-Batang / Alegreya / stixfonts）。
 #   只改文档、样张、日志不会触发。
 # - PR 只构建并跑采纳门禁（西文/数字/标点必须来自 Gowun），不发版；
 #   main 分支 push 与手动触发才发版。
@@ -29,6 +29,8 @@ on:
       - 'external/Chillkai-release/**'
       - 'external/LxgwWenKai'
       - 'external/LxgwWenKai/**'
+      - 'external/stixfonts'
+      - 'external/stixfonts/**'
   pull_request:
     paths:
       - 'src/FulinSemiFang/**'
@@ -46,6 +48,8 @@ on:
       - 'external/Chillkai-release/**'
       - 'external/LxgwWenKai'
       - 'external/LxgwWenKai/**'
+      - 'external/stixfonts'
+      - 'external/stixfonts/**'
   workflow_dispatch:
 
 concurrency:
@@ -93,7 +97,8 @@ jobs:
             external/zhuque \
             external/Gowun-Batang \
             external/Alegreya \
-            external/LxgwWenKai
+            external/LxgwWenKai \
+            external/stixfonts
           # Gowun-Batang：只取 zip 形式的源码与授权。源码在构建时解压成
           # GowunBatang.glyphs（114 MB），再从里面编译 Regular 实例，
           # fonts/ttf 下那份公开成品不进工作区。
@@ -103,6 +108,10 @@ jobs:
           # 其余字重/源码/历史文档都不进工作区。
           git -C external/LxgwWenKai sparse-checkout set --no-cone \
             '/fonts/TTF/LXGWWenKai-Regular.ttf' '/OFL.txt'
+          # STIX Two Math：数学运算符区取 UFO 源码与授权原文，构建时由它编出
+          # STIXTwoMath.ttf。
+          git -C external/stixfonts sparse-checkout set --no-cone \
+            '/source/STIXTwoMath.ufo/' '/OFL.txt'
           test -d external/zhuque/src/ZhuqueFangsong.glyphspackage
           test -f external/Gowun-Batang/sources/GowunBatang.zip
           test -f external/Gowun-Batang/OFL.txt
@@ -113,6 +122,10 @@ jobs:
           test -f external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf
           test "$(wc -c < external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf)" -gt 20000000
           test -f external/LxgwWenKai/OFL.txt
+          # 数学符号来源：只认 UFO 源码这一份，构建时由它编译
+          test -f external/stixfonts/source/STIXTwoMath.ufo/fontinfo.plist
+          test -f external/stixfonts/source/STIXTwoMath.ufo/glyphs/contents.plist
+          test -f external/stixfonts/OFL.txt
           # ChillKai 2.000 发布版是随仓库提交的普通文件（不是子模块），默认
           # checkout 就带下来了；这里只断言它确实在位、且大小对得上，防止
           # 压缩包或 LFS 指针被误提交后构建静默改用别处来源。
@@ -141,15 +154,17 @@ jobs:
       - name: Build FulinSemiFang
         shell: bash
         run: |
-          # 两侧都从源码编：zhuque 的 .glyphspackage 编基底，Gowun 的 zip 解压成
-          # .glyphs 后只编 Regular 实例当 donor。参数全部显式给出，不传 --base /
-          # --regular，即整条链路不碰任何成品 TTF 抽取；产物建好之后才做
-          # extract + append 的成品合并（那是本构建的正常下半场，不是取成品）。
+          # 三侧都从源码编：zhuque 的 .glyphspackage 编基底，Gowun 的 zip 解压成
+          # .glyphs 后只编 Regular 实例当 donor，STIX Two Math 由 UFO 编出数学
+          # 运算符区。参数全部显式给出，不传 --base / --regular，即整条链路不碰
+          # 任何成品 TTF 抽取；产物建好之后才做 extract + append 的成品合并
+          # （那是本构建的正常下半场，不是取成品）。
           python src/FulinSemiFang/build.py \
             --zhuque external/zhuque/src/ZhuqueFangsong.glyphspackage \
             --gowun-source external/Gowun-Batang/sources/GowunBatang.zip \
             --gowun-instance Regular \
-            --chillkai-gentium-numath external/Chillkai-release/ChillKai/ChillKai.ttf \
+            --chillkai-digits external/Chillkai-release/ChillKai/ChillKai.ttf \
+            --stix-math external/stixfonts/source/STIXTwoMath.ufo \
             --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
             --work-root build \
             --batch-size 500 \
@@ -166,8 +181,12 @@ jobs:
           test -f build/inputs/GowunBatang.glyphs
           test -f build/inputs/GowunBatang-Regular.ttf
           test -f build/inputs/ZhuqueFangsong.ttf
+          test -f build/inputs/STIXTwoMath.ttf
           grep -q "从源码编译 Gowun Regular 实例" build/ci-build.log
           grep -q "单文件，逐字节区间" build/ci-build.log
+          # 数学符号必须真的走了 STIX UFO 源码编译那条路径
+          grep -q "从源码编译 STIX Two Math（UFO）" build/ci-build.log
+          grep -q "数学符号：U+2200–22FF 整区换 STIX Two Math 255 个" build/ci-build.log
           # 制表符必须真的走了 LXGW WenKai 那条路径，而不是被静默关掉或退回 Gowun
           grep -q "制表符：从 LXGW WenKai 引入 128 个" build/ci-build.log
           if grep -q "使用既有 Gowun 成品\|Using prebuilt base" build/ci-build.log; then
@@ -198,6 +217,7 @@ jobs:
           python - <<'PY'
           import importlib.util
           from pathlib import Path
+          from fontTools.pens.boundsPen import BoundsPen
           from fontTools.ttLib import TTFont
 
           spec = importlib.util.spec_from_file_location("sf", "src/FulinSemiFang/build.py")
@@ -218,10 +238,18 @@ jobs:
           # 制表符整区已由 --lxgw-symtab 换成 LXGW WenKai 并按 em 框对齐，
           # 不再走 Gowun 那套换算，因此从「必须来自 Gowun」的集合里剔除，另设 1 em 门禁。
           symtab_lo, symtab_hi = sf.SYMTAB_RANGE
+          stix_lo, stix_hi = sf.STIX_MATH_RANGE
+          stix_keep = set(sf.STIX_GOWUN_EXCEPTIONS)
+
+          def still_gowun(cp):
+              if symtab_lo <= cp <= symtab_hi:
+                  return False
+              return not (stix_lo <= cp <= stix_hi) or cp in stix_keep
+
           adopted = sorted(
               cp
               for cp in donor_cmap
-              if sf.is_donor_glyph(cp) and not (symtab_lo <= cp <= symtab_hi)
+              if sf.is_donor_glyph(cp) and still_gowun(cp)
           )
           missing = [cp for cp in adopted if cp not in cmap]
           if missing:
@@ -255,6 +283,78 @@ jobs:
                   raise SystemExit(
                       f"U+{cp:04X} 带心 {got:.0f}，应为 {want:.0f}（±1）：em 对齐没生效"
                   )
+
+          # 数学运算符整区：255 个来自 STIX Two Math，∂ 仍是 Gowun；整块只许有一个变换。
+          stix = TTFont("build/inputs/STIXTwoMath.ttf", lazy=True)
+          stix_cmap = stix.getBestCmap()
+          stix_set = stix.getGlyphSet()
+          merged_set = font.getGlyphSet()
+          math_han_top, math_han_min = sf._body_median(
+              font, lambda cp: 0x4E00 <= cp <= 0x9FFF
+          )
+          math_han_body = math_han_top - math_han_min
+
+          def outline(glyph_set, name):
+              pen = BoundsPen(glyph_set)
+              glyph_set[name].draw(pen)
+              if pen.bounds is None:
+                  raise SystemExit(f"{name} 没有墨迹，不能当参照")
+              return pen.bounds
+
+          math_cps = [cp for cp in range(stix_lo, stix_hi + 1) if cp in cmap]
+          if len(math_cps) != stix_hi - stix_lo + 1:
+              raise SystemExit(f"U+2200–22FF 只装了 {len(math_cps)} 个，应为 256")
+          for cp in stix_keep:
+              if cmap[cp].endswith(".stix"):
+                  raise SystemExit(f"U+{cp:04X} 应保留 Gowun 设计，实际已换成 STIX")
+          stix_only = [cp for cp in math_cps if cp not in stix_keep]
+          wrong = [f"U+{cp:04X}" for cp in stix_only if not cmap[cp].endswith(".stix")]
+          if wrong:
+              raise SystemExit(f"这些码位没有换成 STIX 字形：{wrong[:5]}")
+
+          # 一个变换：从 ∣ 反解 dy，整区每个字形的 bbox 都要落在同一个 (scale, dy) 上。
+          ref = 0x2223
+          s_box = outline(stix_set, stix_cmap[ref])
+          f_box = outline(merged_set, cmap[ref])
+          gate_scale = (f_box[3] - f_box[1]) / (s_box[3] - s_box[1])
+          gate_dy = f_box[1] - s_box[1] * gate_scale
+          band_expected = math_han_body / (s_box[3] - s_box[1])
+          if abs(gate_scale - band_expected) > 0.002:
+              raise SystemExit(
+                  f"数学符号缩放 {gate_scale:.4f} 与「汉字体高 / 参照竖线高」"
+                  f"（{band_expected:.4f}）不符（±0.002）"
+              )
+          drift = []
+          for cp in stix_only:
+              s_box = outline(stix_set, stix_cmap[cp])
+              f_box = outline(merged_set, cmap[cp])
+              for axis, shift in ((0, 0.0), (1, gate_dy), (2, 0.0), (3, gate_dy)):
+                  if abs(f_box[axis] - (s_box[axis] * gate_scale + shift)) > 2:
+                      drift.append(f"U+{cp:04X}")
+                      break
+          if drift:
+              raise SystemExit(f"这些数学符号不在同一个变换上：{drift[:5]}")
+
+          # 轴对齐：STIX 的 − 必须与成品 Gowun 的 + 同轴（±4），否则算式里错位
+          plus = outline(merged_set, cmap[0x002B])
+          minus = outline(merged_set, cmap[0x2212])
+          gap = abs((plus[1] + plus[3]) / 2 - (minus[1] + minus[3]) / 2)
+          if gap > 4:
+              raise SystemExit(f"− 与 + 的墨迹中心差 {gap:.0f}，数学轴没对齐（±4）")
+
+          # 大运算符允许超过汉字：∑ 必须高于汉字体高；竖线必须与汉字体高一致
+          sum_box = outline(merged_set, cmap[0x2211])
+          if sum_box[3] - sum_box[1] <= math_han_body:
+              raise SystemExit("∑ 应高于汉字体高，实际没有")
+          # 上面循环里的 f_box 已被最后一个码位覆盖，这里必须重新取参照竖线
+          bar_box = outline(merged_set, cmap[ref])
+          bar_height = bar_box[3] - bar_box[1]
+          if abs(bar_height - math_han_body) > 2:
+              raise SystemExit(
+                  f"∣ 体高 {bar_height:.0f} 未与汉字体高 {math_han_body:.0f} 对齐（±2）"
+              )
+
+          stix.close()
 
           names = set()
           for cp in adopted:
@@ -335,6 +435,7 @@ jobs:
           cp external/Alegreya/OFL.txt dist/licenses/Alegreya.txt
           cp external/Gowun-Batang/OFL.txt dist/licenses/Gowun-Batang.txt
           cp external/LxgwWenKai/OFL.txt dist/licenses/LXGW-WenKai.txt
+          cp external/stixfonts/OFL.txt dist/licenses/STIX-Two-Math.txt
 
       # 发版资产：zip 内含字体+README+LICENSE；asset 额外独立放 README 与许可原文
       - name: Pack release assets
@@ -399,10 +500,12 @@ jobs:
           中文与日文假名来自 zhuque（朱雀仿宋，由 Glyphs 源码编译）；西文字母、数字、
           西文标点、全角标点与符号，以及韩文，均来自 Gowun-Batang Regular（由仓库内
           GowunBatang.zip 中的 Glyphs 源码编译 Regular 实例），字宽取 Gowun 宽度再乘
-          韩文那套统一换算系数。制表符 U+2500–257F 来自 LXGW WenKai（霞鹜文楷，
-          Copyright 2021-2026 LXGW；基于 Fontworks Klee One，Copyright 2020 The Klee
-          Project Authors），按 em 框中心整体下移 30 单位对齐。
-          授权见各上游 OFL 1.1。
+          韩文那套统一换算系数。数学运算符区 U+2200–22FF 整区来自 STIX Two Math
+          （Copyright 2001-2021 The STIX Fonts Project Authors），由仓库内
+          source/STIXTwoMath.ufo 编译，∂ U+2202 保留 Gowun 的设计。制表符
+          U+2500–257F 来自 LXGW WenKai（霞鹜文楷，Copyright 2021-2026 LXGW；基于
+          Fontworks Klee One，Copyright 2020 The Klee Project Authors），按 em 框中心
+          整体下移 30 单位对齐。授权见各上游 OFL 1.1。
           EOF
 
       - name: Create GitHub Release

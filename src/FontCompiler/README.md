@@ -42,6 +42,25 @@ compile_glyphs_to_ttf(
 )
 ```
 
+### 直接从 UFO 编译（`compile_ufo_to_ttf`）
+
+已经有 UFO（例如 `external/stixfonts/source/STIXTwoMath.ufo`）时用这条入口，跳过「Glyphs → UFO」阶段，直接从 master UFO 进阶段二：
+
+```python
+from FontCompiler import compile_ufo_to_ttf
+
+compile_ufo_to_ttf(
+    "external/stixfonts/source/STIXTwoMath.ufo",
+    "build/inputs/STIXTwoMath.ttf",
+    batch_size=500,
+    compile_options={"removeOverlaps": False},
+)
+```
+
+- 单 master：UFO 里 `fontinfo` 只有一个 master 时直接编译，不做实例选择与插值（Glyphs 多 master 的实例选取仍走 `compile_glyphs_to_ttf(..., instance=...)`）。
+- `compile_options` 透传给 ufo2ft 的 `compileTTF`。STIX Two Math 的轮廓含 `qcurve` 段，而 `booleanOperations` 不支持 qcurve（`UnsupportedContourError`），因此这类源必须传 `removeOverlaps: False`；实测 6,760 字形约 32–33 秒、峰值内存约 88 MB（14 批 × 500）。
+- 内部与 `compile_glyphs_to_ttf` 共用同一段实现（`_compile_ufo_to_ttf`），骨架、分批轮廓、收尾三步完全一致。
+
 ## 成品抽取与合并
 
 除源码编译外，`FontCompiler` 还提供面向已编译 TTF 的流式工具，供 `FulinScriptKai` 这类「成品抽取 + 合并」的构建使用。

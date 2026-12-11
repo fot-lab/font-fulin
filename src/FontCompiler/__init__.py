@@ -11,18 +11,19 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # pragma: no cover
     from .extract import extract_ttf
     from .merge import append_ttf
-    from .pipeline import DEFAULT_COMPILE_OPTIONS, compile_glyphs_to_ttf
+    from .pipeline import DEFAULT_COMPILE_OPTIONS, compile_glyphs_to_ttf, compile_ufo_to_ttf
 
 __all__ = [
     "DEFAULT_COMPILE_OPTIONS",
     "append_ttf",
     "compile_glyphs_to_ttf",
+    "compile_ufo_to_ttf",
     "extract_ttf",
 ]
 
 
 def __getattr__(name: str):
-    if name in ("DEFAULT_COMPILE_OPTIONS", "compile_glyphs_to_ttf"):
+    if name in ("DEFAULT_COMPILE_OPTIONS", "compile_glyphs_to_ttf", "compile_ufo_to_ttf"):
         from . import pipeline
 
         return getattr(pipeline, name)
