@@ -174,6 +174,7 @@ jobs:
             --gowun-source external/Gowun-Batang/sources/GowunBatang.zip \
             --gowun-instance Regular \
             --chillkai-digits external/Chillkai-release/ChillKai/ChillKai.ttf \
+            --chillkai-zhuyin external/Chillkai-release/ChillKai/ChillKai.ttf \
             --stix-math external/stixfonts/source/STIXTwoMath.ufo \
             --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
             --own-script-flatten \
@@ -557,6 +558,67 @@ jobs:
               f"同源门禁通过：冻结区 {len(osf.FREEZE_RANGES)} 段无跨源复合字，"
               f"拉丁区 0 个混搭复合字，抽样 {len(samples)} 个附标落点与供体关系一致"
               f"（缩放 {scale:.4f}）"
+          )
+          PY
+
+      - name: Verify Zhuyin and 々 come from ChillKai at the fitted scale
+        shell: bash
+        run: |
+          python - <<'PY'
+          import sys
+
+          sys.path.insert(0, "src/FulinSemiFang")
+          import chillkai_zhuyin as cz
+          from fontTools.misc.transform import Transform
+          from fontTools.pens.boundsPen import BoundsPen
+          from fontTools.pens.transformPen import TransformPen
+          from fontTools.ttLib import TTFont
+
+          font = TTFont("dist/FulinSemiFang-Regular.ttf")
+          donor = TTFont("external/Chillkai-release/ChillKai/ChillKai.ttf", lazy=True)
+          fit = cz.CHILLKAI_ZHUYIN_FIT
+          cmap, dcmap = font.getBestCmap(), donor.getBestCmap()
+          merged_set, donor_set = font.getGlyphSet(), donor.getGlyphSet()
+          upem = font["head"].unitsPerEm
+          transform = Transform(fit.scale, 0, 0, fit.scale, fit.dx, fit.dy)
+
+          cps = [cp for lo, hi in cz.ZHUYIN_RANGES for cp in range(lo, hi + 1)]
+          missing = [f"U+{cp:04X}" for cp in cps if cp not in cmap]
+          if missing:
+              raise SystemExit(f"注音区仍缺 {len(missing)} 个码位：{missing[:8]}")
+
+          def ink(glyph_set, name, matrix=None):
+              pen = BoundsPen(glyph_set)
+              glyph_set[name].draw(pen if matrix is None else TransformPen(pen, matrix))
+              return pen.bounds
+
+          off = []
+          for cp in cps:
+              name = cmap[cp]
+              if not name.endswith(".chillkai"):
+                  raise SystemExit(f"U+{cp:04X} 指向 {name}，不是从 ChillKai 引来的字形")
+              if font["hmtx"][name][0] != upem:
+                  raise SystemExit(
+                      f"U+{cp:04X} 字宽 {font['hmtx'][name][0]} ≠ 全角 {upem}"
+                  )
+              want = ink(donor_set, dcmap[cp], transform)
+              got = ink(merged_set, name)
+              if any(abs(a - b) > 2 for a, b in zip(want, got)):
+                  off.append(f"U+{cp:04X} {tuple(round(v) for v in want)}→{tuple(round(v) for v in got)}")
+          if off:
+              raise SystemExit(f"{len(off)} 个注音符号没落在定值变换上：{off[:4]}")
+
+          # 参照字必须还是基底那一份：搬注音符号不影响常。
+          ref = ink(merged_set, cmap[0x5E38])
+          if abs((ref[3] - ref[1]) - 928.0) > 2:
+              raise SystemExit(f"参照字常的墨迹高度变了：{ref[3] - ref[1]:.1f}")
+
+          font.close()
+          donor.close()
+          print(
+              f"注音门禁通过：{len(cps)} 个码位全部来自 ChillKai，"
+              f"墨迹落在 s={fit.scale:.6f} dx={fit.dx:.4f} dy={fit.dy:.4f} 的定值变换上，"
+              f"字宽全角 {upem}，参照字常未变"
           )
           PY
 
