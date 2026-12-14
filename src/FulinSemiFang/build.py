@@ -53,6 +53,15 @@ from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
+# 同目录的两个构建子模块（自有文种冻结 / 拉丁附标重排）。这里把自身目录放进
+# sys.path：脚本运行、`python -c` 里 importlib 直接加载、包导入三种方式都能找到它们。
+_MODULE_DIR = Path(__file__).resolve().parent
+if str(_MODULE_DIR) not in sys.path:
+    sys.path.insert(0, str(_MODULE_DIR))
+
+from latin_marks import LATIN_RANGES, rebase_latin_composites  # noqa: E402
+from own_script_flatten import FREEZE_RANGES, freeze_own_script_composites  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "src"
 DEFAULT_ZHUQUE = REPO_ROOT / "external" / "zhuque" / "src" / "ZhuqueFangsong.glyphspackage"
@@ -179,16 +188,8 @@ HAN_ANCHOR_RANGES = (
     (0xFF5B, 0xFF5E),  # ｛｜｝～
 )
 
-# 基础字母套系必须同源。西里尔与希腊的基础字母是 zhuque 自己的设计，只是用拉丁字形
-# 拼的复合字（А←A、Р←P、Α←A、Β←B…）；供体一旦顶掉这些拉丁字形，它们就被动变成
-# Gowun 的笔画，与同族里自绘的字母（Б Д Ж、Γ Δ Λ Σ…）直接撕裂成两种字。所以换供体
-# 之前先把这些码位的复合字就地展平，锁住 zhuque 的轮廓。
-# 附标不在此列：拉丁的基字母本来就归 Gowun，附标用哪一套都不破坏「基础字母同源」。
-FREEZE_RANGES = (
-    (0x0370, 0x03FF),  # 希腊字母与 tonos 形式
-    (0x0400, 0x052F),  # 西里尔字母与补充
-    (0x1F00, 0x1FFF),  # 希腊扩展（多调）
-)
+# 基础字母套系必须同源。西里尔与希腊的复合字冻结见 ``own_script_flatten``，
+# 拉丁带附标复合字的附标重排见 ``latin_marks``；两者都由命令行开关启用。
 
 # 韩文字面高度相对汉字体高的上限：缩放后韩文体高 = 该系数 × 汉字体高，不超过 0.99。
 HANGUL_BODY_RATIO = 0.99
@@ -610,61 +611,6 @@ def _flat_glyph(donor_set, name: str, transform: Transform):
     return pen.glyph()
 
 
-def _component_roots(glyph, glyf, seen: set[str] | None = None) -> set[str]:
-    """Return the simple-outline names ``glyph`` eventually draws from."""
-    if not glyph.isComposite():
-        return set()
-    seen = seen if seen is not None else set()
-    out: set[str] = set()
-    for component in glyph.components:
-        name = component.glyphName
-        if name in seen:
-            continue
-        seen.add(name)
-        child = glyf[name]
-        out |= {name} if not child.isComposite() else _component_roots(child, glyf, seen)
-    return out
-
-
-def freeze_own_script_composites(
-    font: TTFont, replaced: set[str], logger: logging.Logger
-) -> int:
-    """Flatten own-script base letters before the donor replaces their parts.
-
-    Zhuque composes Cyrillic and Greek letters out of Latin glyphs, so replacing
-    those Latin glyphs (with Gowun's outlines) silently restyles the composite
-    letters as well. Base letters of a script have to stay one design, so every
-    composite in :data:`FREEZE_RANGES` that draws on a to-be-replaced glyph is
-    expanded in place first; afterwards the component swap cannot reach it.
-
-    Returns the number of flattened glyphs.
-    """
-    glyf = font["glyf"]
-    glyph_set = font.getGlyphSet()
-    frozen = 0
-    for cp, name in font.getBestCmap().items():
-        if not any(lo <= cp <= hi for lo, hi in FREEZE_RANGES):
-            continue
-        if name in replaced:
-            continue  # 这个码位本身就走供体，无需冻结
-        glyph = glyf[name]
-        if not glyph.isComposite():
-            continue
-        if not _component_roots(glyph, glyf) & replaced:
-            continue
-        # ``Glyph.expand`` 只解码惰性数据、不展平组件，这里按画笔真正展开。
-        recorder = DecomposingRecordingPen(glyph_set)
-        glyph_set[name].draw(recorder)
-        pen = TTGlyphPen(None)
-        recorder.replay(pen)
-        flattened = pen.glyph()
-        flattened.recalcBounds(glyf)
-        glyf.glyphs[name] = flattened
-        frozen += 1
-    if frozen:
-        logger.info("自有文字基础字母冻结：展平 %d 个复合字（锁住 zhuque 轮廓）", frozen)
-    return frozen
-
 
 def _body_median(font: TTFont, predicate) -> tuple[float, float]:
     """Return the median (yMax, yMin) of non-empty glyphs matching ``predicate``."""
@@ -933,6 +879,8 @@ def apply_donor_transform(
     base_path: Path,
     adopted_codepoints: list[int],
     logger: logging.Logger,
+    own_script_flatten: bool = True,
+    latin_marks: str = "donor",
 ) -> None:
     """Redraw every adopted Gowun glyph, one anchor per character class.
 
@@ -976,7 +924,8 @@ def apply_donor_transform(
         # 供体将要顶掉的字形名：西里尔/希腊的基础字母引用了它们，必须先冻结。
         replaced = {merged_cmap[cp] for cp in donor_cmap if cp in merged_cmap}
         replaced |= {merged_cmap[cp] for cp in adopted_codepoints if cp in merged_cmap}
-        freeze_own_script_composites(font, replaced, logger)
+        if own_script_flatten:
+            freeze_own_script_composites(font, replaced, logger)
 
         def redraw(codepoints: list[int], transform: Transform) -> int:
             drawn = 0
@@ -1020,6 +969,13 @@ def apply_donor_transform(
         adopted_comma_done = redraw(adopted_comma, transform_comma)
         adopted_han_done = redraw(adopted_han, transform_han)
         adopted_latin_done = redraw(adopted_latin, transform_latin)
+
+        # 拉丁带附标复合字：基字已换成供体，附标位移还是基底那一套，按供体自己的
+        # 关系重排并展平。必须在全部 redraw 之后，否则重排的是旧轮廓。
+        if latin_marks == "donor":
+            rebase_latin_composites(font, donor_path, scale, logger)
+        else:
+            logger.warning("--latin-marks keep：拉丁附标保留基底位移，仅供对照")
 
         logger.info(
             "供体参数 s=%.6f  b=%.1f；韩文锚点（지）d_ko=%.3f（dy=%.3f，体高比 %.2f）；"
@@ -1643,6 +1599,8 @@ def _finalize_merged(
     chillkai_source: Path | None = None,
     stix_source: Path | None = None,
     symtab_source: SymtabImport | None = None,
+    own_script_flatten: bool = True,
+    latin_marks: str = "donor",
 ):
     """Build the transform callable passed to ``append_ttf``.
 
@@ -1659,7 +1617,15 @@ def _finalize_merged(
 
     def finalize(font: TTFont) -> None:
         if outline_donor is not None and base_path is not None:
-            apply_donor_transform(font, outline_donor, base_path, adopted, logger)
+            apply_donor_transform(
+                font,
+                outline_donor,
+                base_path,
+                adopted,
+                logger,
+                own_script_flatten=own_script_flatten,
+                latin_marks=latin_marks,
+            )
         if digit_source is not None:
             # 可选旧方案：显式给出 --simonetta 时，Simonetta 数字覆盖 Gowun 数字。
             replace_simonetta_digits(font, digit_source, logger)
@@ -1869,6 +1835,25 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--own-script-flatten",
+        dest="own_script_flatten",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "换供体前把西里尔、希腊的基础字母复合字就地展平（默认开启），"
+            "锁住基底自身的轮廓；关掉时这些字母会跟着供体变成另一种字"
+        ),
+    )
+    parser.add_argument(
+        "--latin-marks",
+        choices=("donor", "keep"),
+        default="donor",
+        help=(
+            "拉丁带附标复合字的附标位置：donor 按供体自己的基字—附标关系重排并展平"
+            "（默认），keep 保留基底原位移仅供对照"
+        ),
+    )
+    parser.add_argument(
         "--output-dir", type=Path, default=Path("dist"), help="output directory for TTFs"
     )
     parser.add_argument(
@@ -1986,6 +1971,13 @@ def main(argv: list[str] | None = None) -> int:
     else:
         logger.warning("--no-lxgw-symtab：制表符保留 Gowun 的（1 em 下会断线，仅供对照）")
 
+    logger.info(
+        "基础字母同源：自有文种冻结 %s（%d 段码位）；拉丁附标 %s",
+        "开" if args.own_script_flatten else "关",
+        len(FREEZE_RANGES),
+        "按供体关系重排并展平" if args.latin_marks == "donor" else "保留基底位移",
+    )
+
     donor_part, codepoints, adopted = _prepare_donor_part(
         donor_ttf, base_path, work_root, args.batch_size, logger
     )
@@ -2014,6 +2006,8 @@ def main(argv: list[str] | None = None) -> int:
             chillkai_ttf,
             stix_ttf,
             symtab_source,
+            own_script_flatten=args.own_script_flatten,
+            latin_marks=args.latin_marks,
         ),
         logger=logger,
     )
