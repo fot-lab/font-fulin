@@ -179,6 +179,7 @@ jobs:
             --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
             --own-script-flatten \
             --latin-marks donor \
+            --roman-xi \
             --work-root build \
             --batch-size 500 \
             --output-dir dist \

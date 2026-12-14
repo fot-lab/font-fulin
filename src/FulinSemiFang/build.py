@@ -66,6 +66,7 @@ from chillkai_zhuyin import (  # noqa: E402
 )
 from latin_marks import LATIN_RANGES, rebase_latin_composites  # noqa: E402
 from own_script_flatten import FREEZE_RANGES, freeze_own_script_composites  # noqa: E402
+from roman_numerals import add_missing_roman_numerals  # noqa: E402
 from tone_marks import GOWUN_ACCENTS, align_spacing_advances  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1612,6 +1613,7 @@ def _finalize_merged(
     symtab_source: SymtabImport | None = None,
     own_script_flatten: bool = True,
     latin_marks: str = "donor",
+    roman_xi: bool = False,
 ):
     """Build the transform callable passed to ``append_ttf``.
 
@@ -1652,6 +1654,9 @@ def _finalize_merged(
         if symtab_source is not None:
             # 制表符整区从 LXGW WenKai 引入，只做 em 对齐，不与 Gowun / ChillKai 混用。
             apply_symtab(font, symtab_source, logger)
+        if roman_xi:
+            # 罗马数字 Ⅺ Ⅻ：以 Ⅵ 里 Ⅰ 的位置为基准，用 Ⅹ 替换 Ⅴ 拼装，排在所有换字之后。
+            add_missing_roman_numerals(font, logger)
         merged_cmap = font.getBestCmap()
         adopted_names = {merged_cmap[cp] for cp in adopted if cp in merged_cmap}
         prune_foreign_substitutions(font, adopted_names, logger)
@@ -1882,6 +1887,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--roman-xi",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "补罗马数字 Ⅺ Ⅻ（U+216A/B）：以 Ⅵ 里 Ⅰ 的位置为基准，"
+            "用 Ⅹ 替换 Ⅴ 拼装（默认关闭）"
+        ),
+    )
+    parser.add_argument(
         "--output-dir", type=Path, default=Path("dist"), help="output directory for TTFs"
     )
     parser.add_argument(
@@ -2047,6 +2061,7 @@ def main(argv: list[str] | None = None) -> int:
             symtab_source=symtab_source,
             own_script_flatten=args.own_script_flatten,
             latin_marks=args.latin_marks,
+            roman_xi=args.roman_xi,
         ),
         logger=logger,
     )
