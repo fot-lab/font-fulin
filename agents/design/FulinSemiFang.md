@@ -329,6 +329,40 @@ U+3005（々）与 U+3105–3129（ㄅ–ㄩ）共 38 个码位在基底 zhuque 
 
 副作用实测：拼音串里 ˇ ˙ 由 565 收到各自档位、ˋ 由 600 收到 240，`maˉ maˊ maˇ maˋ ma˙` 五个音节的间距随符号墨迹宽度变化；注音一侧的字宽只影响符号与前一个音节的距离，不参与注音字母的排布。
 
+## 序号 ⒈–⒛ 与 🄀–🄊：成品数字与标点拼装（`composed_numbers.py`，`--compose-numbers`）
+
+⒈ ⒉ ⒊ … ⒛（U+2488–249B）与 🄀 🄁 🄂 … 🄊（U+1F100–1F10A）本来都是「数字 + 句点／逗点」，和正文里的 `1.` `9,` 是同一套笔画，zhuque 与 Gowun 都没有。与其从外部字体搬一套尺寸不同的序号，不如直接取成品自己的 `0`–`9`、`.`、`,`，在同一个字形里按各部件 advance 累加摆位，再用 `TTGlyphPen` 合成一个平坦字形。
+
+| 族 | 拼法 |
+|---|---|
+| ⒈–⒛ | `str(n)` 逐位拆开再拼 `.`：⒈ = 1 + .、⒕ = 1 + 4 + .、⒛ = 2 + 0 + . |
+| 🄀–🄉 | 单个数字 + `.`：🄀 = 0 + . … 🄉 = 9 + . |
+| 🄊 | `9` + `,`（该码位的正名就是 DIGIT NINE COMMA） |
+
+- **advance = 各部件 advance 之和**，不做统一槽位：`1` 424、`2`–`9` 与 `0` 都是 509、`.` 与 `,` 都是 273。因此 ⒈ 的 20 个落在 697 / 782 / 1121 / 1206 / 1291 五档，🄀–🄊 落在 697 与 782 两档。
+- **竖直方向不缩放、不平移**：墨迹高度、笔画、字重全部继承本字体数字（顶边 643–657），句点下探 −50、逗点下探 −120，与正文 `1.` `9,` 逐格重合。
+- **命名** `uni<CP>.composed`，`lsb = xMin`；cmap 写入时跳过格式 4 子表装载不了的码位（🄀–🄊 在 BMP 之外，只进格式 12）。
+- **位置**：`_finalize_merged` 里排在 `apply_chillkai_digits()` 之前，打开后 ChillKai 那一步只剩带圈数字 ⓵–⓾（U+24F5–24FE），两组来源互不干扰。开关 `--compose-numbers` 默认关闭，CI 打开；`--chillkai-digits` 仍默认打开。
+
+### 可选来源：STIX Two Math 的带点序号（`stix_enclosed.py`，`--stix-enclosed-numbers`）
+
+`stix_enclosed.py` 是 ⒈–⒛ 的另一条来源，只在显式打开 `--stix-enclosed-numbers` 时接管这 20 个码位（同时给出多个来源时它排在拼装之后，日志会列出被覆盖的映射）。它与数学运算符同源，但落地参数与 U+2200–22FF 那一块无关：那一块按汉字体高定标，这批按**正文数字高度**定标。
+
+| 项 | 值 |
+|---|---|
+| 尺子 | 数字 1（U+0031），两边都量它的墨迹高 |
+| 成品 数字 1 | 墨迹 66…377 × −12…648，高 660 |
+| STIX 数字 1 | 墨迹 74…426 × 0…639，高 639 |
+| scale | 660 / 639 = 1.032864 |
+| dy | 648 − 639 × 1.032864 = −12（顶边对齐） |
+| 字宽 | 源 advance × scale，20 个各不相同（651–1251） |
+
+20 个序号共用这一套 `ENCLOSED_FIT`，构建只读取；`fit_from_digits()` 是同一套测量的实现，需要重新定值时单独跑。字宽不做统一槽位，因为字形本身就是「数字 + 句点」，⒈ 与 ⒛ 的内容宽度差一倍，压成同一个宽度只会让短的那些空出一大截。
+
+实测（本地构建，开关打开）：26,139 → 26,159 字形，20 个码位命名 `uni<CP>.stixenum`，墨迹高 659–681（数字 1 为 660），顶边 639…656，句点下探到 −20…−26，字宽 629（⒎）到 1251（⒛）。
+
+GB 2312 覆盖率与来源无关：三种来源下都是 7,433 / 7,445（12 缺），剩余缺口是 Ⅺ Ⅻ（U+216A–216B）与 ㈠–㈩（U+3220–3229）。
+
 ## 第四来源：STIX Two Math（数学运算符区 U+2200–22FF，默认开启）
 
 数学运算符整区改由 STIX Two Math 提供：源为 `external/stixfonts/source/STIXTwoMath.ufo`（upem 1000、6,760 字形、本区 256 个码位全覆盖），构建时经 `FontCompiler.compile_ufo_to_ttf()` 编成 `build/work/FulinSemiFang/inputs/STIXTwoMath.ttf`，mtime 缓存（UFO 目录、`fontinfo.plist`、`glyphs/` 任一更新即重编）。
@@ -449,6 +483,8 @@ zhuque 上游只有 Regular、不提供斜体，FulinSemiFang 作为以 zhuque �
 - **制表符门禁**：128 个齐全、字宽 1000、横笔 y 中心在 em 中心、竖笔 x 中心在半 em，且构建日志必须出现「制表符：从 LXGW WenKai 引入 128 个」。
 - **注音符号门禁**：U+3005 与 U+3105–3129 共 38 个齐全、字形名以 `.chillkai` 结尾、字宽等于 `ZHUYIN_ADVANCE`（708）；逐字比对成品 bbox 与「ChillKai bbox × `CHILLKAI_ZHUYIN_FIT` → 字宽居中后的变换」偏差 ≤ 2；参照字常的墨迹高度须仍为 928（±2）。
 - **西文附标字宽**：并入采纳门禁。`GOWUN_ACCENTS` 那 15 个码位逐个按墨迹宽度复算 `accent_advance_for(ink)`，核对字宽与之相等、`lsb` == `xMin`、墨迹中心与框中心相差 ≤ 2。ˊ ˋ 由基底复合字改造而来、不在采纳清单里，这条循环单独覆盖它们。
+- **序号门禁**：U+2488–249B 共 20 个齐全，且只允许一个来源（`.composed` / `.chillkai` / `.stixenum` 三选一，混用即报错）。`.composed` 分支按码位复算部件序列，核对字宽 == 部件 advance 之和、墨迹左右边界 == 首尾部件位置（±2），并在同一步里校验 🄀–🄊（U+1F100–1F10A）11 个码位同样由拼装提供、度量一致；`.chillkai` 分支核对字宽 == 全角、墨迹居中于整格；`.stixenum` 分支核对字宽 == `round(源 advance × ENCLOSED_FIT.scale)`、成品 bbox 与「STIX bbox × ENCLOSED_FIT」偏差 ≤ 2、成品数字 1 的墨迹高等于定标记录的 660（±2）。
+- **带圈数字门禁**：⓵–⓾（U+24F5–24FE）10 个齐全、字形名以 `.chillkai` 结尾、字宽 == 全角、墨迹居中（±2）。
 - **发版模型**：PR 只构建与跑门禁；`main` push 与手动触发才发版。发版标题 `FulinSemiFang YYYY-MM-DDThh:mm:ssZ`（UTC），tag 为 `fulinsemifang-YYYYMMDDThhmmssZ`，时间戳在流程第一步生成。
 - **发版资产**：只有 `FulinSemiFang-Regular.zip`（内含成品 TTF）。许可原文 staging 到 `dist/licenses/`，STIX Two Math 用 `external/stixfonts/OFL.txt`。
 - **并发**：`cancel-in-progress: false`，避免发版中途被取消。

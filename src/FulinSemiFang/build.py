@@ -64,9 +64,15 @@ from chillkai_zhuyin import (  # noqa: E402
     ZHUYIN_RANGES,
     apply_chillkai_zhuyin,
 )
+from composed_numbers import compose_number_punctuation  # noqa: E402
 from latin_marks import LATIN_RANGES, rebase_latin_composites  # noqa: E402
 from own_script_flatten import FREEZE_RANGES, freeze_own_script_composites  # noqa: E402
 from roman_numerals import add_missing_roman_numerals  # noqa: E402
+from stix_enclosed import (  # noqa: E402
+    ENCLOSED_FIT,
+    ENCLOSED_NUMBERS,
+    apply_stix_enclosed_numbers,
+)
 from tone_marks import GOWUN_ACCENTS, align_spacing_advances  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1139,11 +1145,16 @@ def apply_chillkai_digits(
             added.append(cp)
 
         font.setGlyphOrder(order)
+        period_added = sum(1 for cp in added if CHILLKAI_DIGIT_RANGES[0][0] <= cp <= CHILLKAI_DIGIT_RANGES[0][1])
+        circle_added = len(added) - period_added
         logger.info(
-            "ChillKai：补入带圈带点数字 %d 个（⒈–⒛ s=%.4f dy=%.2f；⓵–⓾ s=%.4f dy=%.2f）",
+            "ChillKai：补入带圈带点数字 %d 个（⒈–⒛ %d 个，s=%.4f dy=%.2f；"
+            "⓵–⓾ %d 个，s=%.4f dy=%.2f）",
             len(added),
+            period_added,
             period_anchor.scale,
             period_anchor.dy,
+            circle_added,
             circle_anchor.scale,
             circle_anchor.dy,
         )
@@ -1608,8 +1619,10 @@ def _finalize_merged(
     adopted_codepoints: list[int] | None = None,
     outline_donor: Path | None = None,
     chillkai_source: Path | None = None,
+    compose_numbers: bool = False,
     zhuyin_source: Path | None = None,
     stix_source: Path | None = None,
+    stix_enclosed_source: Path | None = None,
     symtab_source: SymtabImport | None = None,
     own_script_flatten: bool = True,
     latin_marks: str = "donor",
@@ -1642,6 +1655,10 @@ def _finalize_merged(
         if digit_source is not None:
             # 可选旧方案：显式给出 --simonetta 时，Simonetta 数字覆盖 Gowun 数字。
             replace_simonetta_digits(font, digit_source, logger)
+        if compose_numbers:
+            # ⒈–⒛ 与 🄀–🄊：用成品自己的数字与句点／逗点拼出，排在 ChillKai 补字之前，
+            # 让 ChillKai 那一步只剩带圈数字 ⓵–⓾。
+            compose_number_punctuation(font, logger)
         if chillkai_source is not None:
             # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字。
             apply_chillkai_digits(font, chillkai_source, logger)
@@ -1651,6 +1668,9 @@ def _finalize_merged(
         if stix_source is not None:
             # 数学运算符整区换成 STIX Two Math（∂ 除外），必须排在 Gowun 之后。
             apply_stix_math(font, stix_source, logger)
+        if stix_enclosed_source is not None:
+            # 带点序号 ⒈–⒛：zhuque 与 Gowun 都没有，按数字 1 的高度从 STIX 引入。
+            apply_stix_enclosed_numbers(font, stix_enclosed_source, logger, ENCLOSED_FIT)
         if symtab_source is not None:
             # 制表符整区从 LXGW WenKai 引入，只做 em 对齐，不与 Gowun / ChillKai 混用。
             apply_symtab(font, symtab_source, logger)
@@ -1680,8 +1700,10 @@ def _finalize_merged(
             revision,
             digit_source is not None,
             chillkai_source is not None or zhuyin_source is not None,
-            stix_source is not None,
-            (symtab_source.copyright,) if symtab_source is not None else (),
+            include_stix=stix_source is not None or stix_enclosed_source is not None,
+            extra_copyrights=(symtab_source.copyright,)
+            if symtab_source is not None
+            else (),
         )
         logger.info(
             "%s 合并后校验通过：%d 个抽取码位、%d 个采纳码位",
@@ -1803,6 +1825,19 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--compose-numbers",
+        dest="compose_numbers",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "⒈–⒛（U+2488–249B）与 🄀–🄊（U+1F100–1F10A）改用成品自己的数字与"
+            "句点／逗点拼出（默认关闭）：⒈ = 1 + .、⒛ = 2 + 0 + .、🄊 = 9 + ,，"
+            "位置按各部件 advance 累加，整字 advance 为部件之和，墨迹高度与笔画继承"
+            "本字体数字。打开后 ⒈–⒛ 不再取 ChillKai，--chillkai-digits 只剩带圈"
+            "数字 ⓵–⓾"
+        ),
+    )
+    parser.add_argument(
         "--chillkai-zhuyin",
         dest="chillkai_zhuyin",
         type=Path,
@@ -1835,6 +1870,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_const",
         const=None,
         help="数学运算符保留 Gowun 的（本区 Gowun 实有 47 个，其余仍空，仅供对照）",
+    )
+    parser.add_argument(
+        "--stix-enclosed-numbers",
+        dest="stix_enclosed_numbers",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_STIX_MATH,
+        default=None,
+        help=(
+            "从 STIX Two Math 引入带点序号 ⒈–⒛（U+2488–249B）作为可选来源：20 个字共用"
+            "一套参数——按数字 1 的墨迹高对齐成品数字（scale 与 dy 一次拟合，构建只"
+            "读取），字宽按源 advance 等比。默认的这批仍由 --chillkai-digits 从"
+            " ChillKai 补入，两个开关同时给出时以这里为准（默认关闭）"
+        ),
     )
     parser.add_argument(
         "--lxgw-symtab",
@@ -2002,6 +2051,21 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         logger.warning("--no-stix-math：数学运算符保留 Gowun 的，仅供对照")
+    stix_enclosed_ttf = None
+    if args.stix_enclosed_numbers is not None:
+        enclosed_path = args.stix_enclosed_numbers.resolve()
+        stix_enclosed_ttf = compile_stix_math(
+            enclosed_path, work_root, args.batch_size, logger
+        )
+        logger.info(
+            "启用 STIX Two Math 带点序号：U+%04X–%04X 共 %d 个，对齐数字 1 "
+            "（scale %.6f、dy %+.1f）",
+            ENCLOSED_NUMBERS[0],
+            ENCLOSED_NUMBERS[-1],
+            len(ENCLOSED_NUMBERS),
+            ENCLOSED_FIT.scale,
+            ENCLOSED_FIT.dy,
+        )
     symtab_source = None
     if args.lxgw_symtab is not None:
         path = args.lxgw_symtab.resolve()
@@ -2057,8 +2121,10 @@ def main(argv: list[str] | None = None) -> int:
             adopted_codepoints=adopted,
             outline_donor=donor_ttf,
             chillkai_source=chillkai_ttf,
+            compose_numbers=args.compose_numbers,
             zhuyin_source=zhuyin_ttf,
             stix_source=stix_ttf,
+            stix_enclosed_source=stix_enclosed_ttf,
             symtab_source=symtab_source,
             own_script_flatten=args.own_script_flatten,
             latin_marks=args.latin_marks,

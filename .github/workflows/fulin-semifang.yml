@@ -174,6 +174,7 @@ jobs:
             --gowun-source external/Gowun-Batang/sources/GowunBatang.zip \
             --gowun-instance Regular \
             --chillkai-digits external/Chillkai-release/ChillKai/ChillKai.ttf \
+            --compose-numbers \
             --chillkai-zhuyin external/Chillkai-release/ChillKai/ChillKai.ttf \
             --stix-math external/stixfonts/source/STIXTwoMath.ufo \
             --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
@@ -650,6 +651,180 @@ jobs:
               f"墨迹落在 s={fit.scale:.6f} dx={fit.dx - shift:.4f} dy={fit.dy:.4f} 的定值变换上，"
               f"字宽 {want_advance}，参照字常未变"
           )
+          PY
+
+      - name: Verify dotted number sequence ⒈–⒛ is present and single-sourced
+        shell: bash
+        run: |
+          python - <<'PY'
+          import sys
+
+          sys.path.insert(0, "src/FulinSemiFang")
+          import composed_numbers as cn
+          import stix_enclosed as se
+          from fontTools.misc.transform import Transform
+          from fontTools.pens.boundsPen import BoundsPen
+          from fontTools.pens.transformPen import TransformPen
+          from fontTools.ttLib import TTFont
+
+          font = TTFont("dist/FulinSemiFang-Regular.ttf")
+          cmap, merged_set = font.getBestCmap(), font.getGlyphSet()
+          upem = font["head"].unitsPerEm
+          cps = list(se.ENCLOSED_NUMBERS)
+          missing = [f"U+{cp:04X}" for cp in cps if cp not in cmap]
+          if missing:
+              raise SystemExit(f"带点序号仍缺 {len(missing)} 个码位：{missing[:8]}")
+
+          def ink(glyph_set, name, matrix=None):
+              pen = BoundsPen(glyph_set)
+              glyph_set[name].draw(pen if matrix is None else TransformPen(pen, matrix))
+              return pen.bounds
+
+          names = [cmap[cp] for cp in cps]
+          kinds = set()
+          for name in names:
+              for suffix, kind in (
+                  (cn.NAME_SUFFIX, "composed"),
+                  (se.NAME_SUFFIX, "stix"),
+                  (".chillkai", "chillkai"),
+              ):
+                  if name.endswith(suffix):
+                      kinds.add(kind)
+                      break
+              else:
+                  raise SystemExit(f"{name} 看不出来源")
+          if len(kinds) != 1:
+              raise SystemExit(f"⒈–⒛ 混了多个来源：{sorted(kinds)}")
+          kind = kinds.pop()
+
+          if kind == "composed":
+              # 默认方案：用成品自己的数字与标点拼出来，advance 为部件之和。
+              def parts_for(cp):
+                  if 0x2488 <= cp <= 0x249B:
+                      return [ord(ch) for ch in str(cp - 0x2487)] + [cn.PERIOD]
+                  if cp == 0x1F10A:
+                      return [0x0039, cn.COMMA]
+                  return [0x0030 + (cp - 0x1F100), cn.PERIOD]
+
+              off = []
+              for cp, name in zip(cps, names):
+                  parts = parts_for(cp)
+                  x = 0
+                  boxes = []
+                  for part in parts:
+                      part_name = cmap[part]
+                      boxes.append((x, ink(merged_set, part_name)))
+                      x += font["hmtx"][part_name][0]
+                  if font["hmtx"][name][0] != x:
+                      raise SystemExit(
+                          f"U+{cp:04X} 字宽 {font['hmtx'][name][0]} ≠ 部件和为 {x}"
+                      )
+                  box = ink(merged_set, name)
+                  want_x0, want_x1 = boxes[0][0] + boxes[0][1][0], boxes[-1][0] + boxes[-1][1][2]
+                  if abs(box[0] - want_x0) > 2 or abs(box[2] - want_x1) > 2:
+                      off.append(f"U+{cp:04X} {tuple(round(v) for v in box)}")
+              if off:
+                  raise SystemExit(f"{len(off)} 个带点序号与部件位置不符：{off[:4]}")
+              print(f"带点序号门禁通过：{len(cps)} 个码位由成品数字与句点拼出，字宽为部件之和")
+
+              # 同一套拼装还负责 🄀–🄊（数字 + 句点／逗点）。
+              extra = list(cn.DIGIT_PUNCTUATION)
+              gone = [f"U+{cp:04X}" for cp in extra if cp not in cmap]
+              if gone:
+                  raise SystemExit(f"数字标点序号仍缺 {len(gone)} 个：{gone[:4]}")
+              off = []
+              for cp in extra:
+                  name = cmap[cp]
+                  if not name.endswith(cn.NAME_SUFFIX):
+                      raise SystemExit(f"U+{cp:04X} 指向 {name}，应由拼装提供")
+                  parts = parts_for(cp)
+                  x = 0
+                  boxes = []
+                  for part in parts:
+                      part_name = cmap[part]
+                      boxes.append((x, ink(merged_set, part_name)))
+                      x += font["hmtx"][part_name][0]
+                  if font["hmtx"][name][0] != x:
+                      raise SystemExit(
+                          f"U+{cp:04X} 字宽 {font['hmtx'][name][0]} ≠ 部件和为 {x}"
+                      )
+                  box = ink(merged_set, name)
+                  want_x0 = boxes[0][0] + boxes[0][1][0]
+                  want_x1 = boxes[-1][0] + boxes[-1][1][2]
+                  if abs(box[0] - want_x0) > 2 or abs(box[2] - want_x1) > 2:
+                      off.append(f"U+{cp:04X} {tuple(round(v) for v in box)}")
+              if off:
+                  raise SystemExit(f"{len(off)} 个数字标点序号与部件位置不符：{off[:4]}")
+              print(f"数字标点序号门禁通过：{len(extra)} 个码位由成品数字与句点／逗点拼出")
+
+          elif kind == "stix":
+              # 可选方案：STIX Two Math 接管这 20 个码位，按数字 1 的高度定标。
+              source = TTFont("build/inputs/STIXTwoMath.ttf", lazy=True)
+              fit = se.ENCLOSED_FIT
+              scmap, source_set = source.getBestCmap(), source.getGlyphSet()
+              transform = Transform(fit.scale, 0, 0, fit.scale, 0, fit.dy)
+              off = []
+              for cp in cps:
+                  name = cmap[cp]
+                  want_advance = round(source["hmtx"][scmap[cp]][0] * fit.scale)
+                  if font["hmtx"][name][0] != want_advance:
+                      raise SystemExit(
+                          f"U+{cp:04X} 字宽 {font['hmtx'][name][0]} ≠ {want_advance}"
+                      )
+                  want = ink(source_set, scmap[cp], transform)
+                  got = ink(merged_set, name)
+                  if any(abs(a - b) > 2 for a, b in zip(want, got)):
+                      off.append(
+                          f"U+{cp:04X} {tuple(round(v) for v in want)}→{tuple(round(v) for v in got)}"
+                      )
+              digit = ink(merged_set, cmap[0x0031])
+              digit_height = digit[3] - digit[1]
+              if abs(digit_height - fit.digit_height_merged) > 2:
+                  raise SystemExit(
+                      f"成品数字 1 的墨迹高 {digit_height:.0f} ≠ 定标时的 {fit.digit_height_merged:.0f}"
+                  )
+              source.close()
+              if off:
+                  raise SystemExit(f"{len(off)} 个带点序号没落在定值变换上：{off[:4]}")
+              print(
+                  f"带点序号门禁通过：{len(cps)} 个码位来自 STIX Two Math，"
+                  f"落在 s={fit.scale:.6f} dy={fit.dy:+.1f} 的定值变换上，"
+                  f"数字高度 {digit_height:.0f} 与定标一致"
+              )
+
+          else:
+              # 旧来源：ChillKai 的 1 em 间格数字，墨迹居中在整格里。
+              off = []
+              for cp, name in zip(cps, names):
+                  advance = font["hmtx"][name][0]
+                  if advance != upem:
+                      raise SystemExit(f"U+{cp:04X} 字宽 {advance} ≠ 全角 {upem}")
+                  box = ink(merged_set, name)
+                  centre = (box[0] + box[2]) / 2 - advance / 2
+                  if abs(centre) > 2:
+                      off.append(f"U+{cp:04X} 偏 {centre:+.1f}")
+              if off:
+                  raise SystemExit(f"{len(off)} 个带点序号没居中：{off[:4]}")
+              print(
+                  f"带点序号门禁通过：{len(cps)} 个码位来自 ChillKai，"
+                  f"字宽全角 {upem}，墨迹居中"
+              )
+
+          # 带圈数字 ⓵–⓾ 始终来自 ChillKai：1 em 整格、墨迹居中。
+          for cp in range(0x24F5, 0x24FF):
+              if cp not in cmap:
+                  raise SystemExit(f"带圈数字缺 U+{cp:04X}")
+              name = cmap[cp]
+              if not name.endswith(".chillkai"):
+                  raise SystemExit(f"U+{cp:04X} 指向 {name}，带圈数字应来自 ChillKai")
+              advance = font["hmtx"][name][0]
+              if advance != upem:
+                  raise SystemExit(f"U+{cp:04X} 字宽 {advance} ≠ 全角 {upem}")
+              box = ink(merged_set, name)
+              if abs((box[0] + box[2]) / 2 - advance / 2) > 2:
+                  raise SystemExit(f"U+{cp:04X} 带圈数字没居中")
+
+          font.close()
           PY
 
       - name: Stage license files
