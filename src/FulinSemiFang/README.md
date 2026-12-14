@@ -11,6 +11,17 @@ Gowun 覆盖不到的拉丁扩展字母上保留。
 Regular 实例（该源是双 master 文件，Regular 恰好落在第一个 master 上，无需插值）。数学运算符区
 U+2200–22FF 改由 STIX Two Math 提供，同样从仓库内的 UFO 源码编译。
 
+## 基础字母同源的两段处理
+
+同一文种的基础字母只能来自一个源头，附标允许混搭。换供体时会破坏这条规则的地方有两处，各自独立成模块，由命令行开关启用：
+
+| 模块 | 作用 | 开关 |
+| --- | --- | --- |
+| `own_script_flatten.py` | 西里尔、希腊的基础字母是 zhuque 拿拉丁字形拼的复合字；换供体前就地展平，锁住 zhuque 轮廓 | `--own-script-flatten` / `--no-own-script-flatten`，默认开 |
+| `latin_marks.py` | 拉丁复合字的附标已换 Gowun、位移还留在基底；按 Gowun 自己的基字—附标关系重排，整字展平（基字也来自 Gowun 时 advance 取基字字宽） | `--latin-marks donor` / `--latin-marks keep`，默认 donor |
+
+两个模块与 `build.py` 分离维护，只通过 `font` 对象与开关交互；`keep` 与 `--no-own-script-flatten` 是留作对照的取值。实测与设计说明见 `agents/design/FulinSemiFang.md`。
+
 ## 上游来源与署名
 
 | 内容 | 来源 | 版权 | 许可 |
