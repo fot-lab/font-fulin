@@ -66,6 +66,7 @@ from chillkai_zhuyin import (  # noqa: E402
 )
 from latin_marks import LATIN_RANGES, rebase_latin_composites  # noqa: E402
 from own_script_flatten import FREEZE_RANGES, freeze_own_script_composites  # noqa: E402
+from tone_marks import TONE_MARKS, align_spacing_advances  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "src"
@@ -982,6 +983,10 @@ def apply_donor_transform(
         else:
             logger.warning("--latin-marks keep：拉丁附标保留基底位移，仅供对照")
 
+        # 五个间格声调符号（拼音与注音共用）：Gowun 给的字宽与基底差一大截，
+        # 统一回到基底的宽度，墨迹重新居中。必须在 latin redraw 之后。
+        align_spacing_advances(font, base_path, logger)
+
         logger.info(
             "供体参数 s=%.6f  b=%.1f；韩文锚点（지）d_ko=%.3f（dy=%.3f，体高比 %.2f）；"
             "表意标点锚点 d_han=%.3f（dy=%.3f）；逗号锚点 d_com=%.3f（dy=%.3f）；"
@@ -1639,7 +1644,7 @@ def _finalize_merged(
             # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字。
             apply_chillkai_digits(font, chillkai_source, logger)
         if zhuyin_source is not None:
-            # 注音符号与 々：zhuque 与 Gowun 都没有，按常字墨迹对齐从 ChillKai 引入。
+            # 注音符号与 々：zhuque 与 Gowun 都没有，按大写字母高度从 ChillKai 引入。
             apply_chillkai_zhuyin(font, zhuyin_source, logger, CHILLKAI_ZHUYIN_FIT)
         if stix_source is not None:
             # 数学运算符整区换成 STIX Two Math（∂ 除外），必须排在 Gowun 之后。
@@ -1799,8 +1804,9 @@ def build_parser() -> argparse.ArgumentParser:
         const=DEFAULT_CHILLKAI,
         help=(
             "从 ChillKai 引入注音符号 ㄅ–ㄩ（U+3105–3129）与汉字迭号 々"
-            "（U+3005）：zhuque 与 Gowun 都没有这批字。落地参数按常字墨迹高度、"
-            "左右中心与竖直中心对齐一次拟合，构建时只读取。裸开关用仓库内"
+            "（U+3005）：zhuque 与 Gowun 都没有这批字。落地参数按 ChillKai 常的"
+            "墨迹高度对成品的 H 定标，左右归 em 中心、竖直中心对 H，一次拟合后"
+            "构建只读取。裸开关用仓库内"
             " ChillKai.ttf，也可显式给路径（默认关闭）"
         ),
     )
@@ -1965,7 +1971,7 @@ def main(argv: list[str] | None = None) -> int:
         if not zhuyin_ttf.is_file():
             raise FileNotFoundError(f"ChillKai TTF not found: {zhuyin_ttf}")
         logger.info(
-            "启用 ChillKai 补字（注音符号与 々，%d 段码位；常字墨迹对齐 s=%.6f）",
+            "启用 ChillKai 补字（注音符号与 々，%d 段码位；对 H 高度定标 s=%.6f）",
             len(ZHUYIN_RANGES),
             CHILLKAI_ZHUYIN_FIT.scale,
         )

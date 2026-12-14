@@ -370,13 +370,19 @@ jobs:
           stix.close()
 
           names = set()
+          base_cmap = base.getBestCmap()
           for cp in adopted:
               name = cmap[cp]
               names.add(name)
               advance = hmtx[name][0]
-              expected = round(donor["hmtx"][donor_cmap[cp]][0] * scale)
+              # 五个间格声调符号的字宽回到基底：拼音与注音共用这五个码位，
+              # Gowun 给的字宽与基底不一个量级，统一按基底的宽度落地。
+              if cp in sf.TONE_MARKS:
+                  expected = base["hmtx"][base_cmap[cp]][0]
+              else:
+                  expected = round(donor["hmtx"][donor_cmap[cp]][0] * scale)
               if advance != expected:
-                  raise SystemExit(f"U+{cp:04X} 字宽 {advance} ≠ Gowun×{scale:.4f}（{expected}）")
+                  raise SystemExit(f"U+{cp:04X} 字宽 {advance} ≠ 期望 {expected}")
               glyph = glyf[name]
               if glyph.numberOfContours == 0 and not glyph.isComposite():
                   # 空白类字形（space、U+2002–U+200A 等）没有 bbox，lsb 必须为 0

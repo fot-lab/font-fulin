@@ -5,20 +5,22 @@ zhuque 基底与 Gowun 都没有 U+3105–3129（注音符号）与 U+3005（々
 
 落地参数按墨迹来定，不用 em 框：ChillKai 的 em 框与成品的字身框并不重合，照 em
 换算会让一批本来大小不一的字母整体错位。定值的办法是拿一个字重、满框、两边都有的
-参照字（常 U+5E38），让它的墨迹在两边对齐——高度决定 scale，左右中心决定 dx，
-竖直中心决定 dy。三个数一次拟合好写进 :data:`CHILLKAI_ZHUYIN_FIT`，构建时只读取。
+参照字（常 U+5E38）当尺子，量它的墨迹高度，再把成品的 H（U+0048，大写字母的高度）
+当目标：注音符号排在成品的拉丁高度上，而不是汉字高度上。三个数一次拟合好写进
+:data:`CHILLKAI_ZHUYIN_FIT`，构建时只读取。
 
 实际量到（两套都是 1000 upem）：
 
-    成品   常 bbox=(65, -122, 925.8, 806)  h=928.0  xc=495.4  yc=342.0
-    ChillKai 常 bbox=(123, -130, 877, 795)  h=925.0  xc=500.0  yc=332.5
+    成品 H bbox=(33, -12, 636, 643)      h=655.0  y 中心 315.5
+    ChillKai 常 bbox=(123, -130, 877, 795)  h=925.0  x 中心 500.0  y 中心 332.5
 
-    scale = 928.0 / 925.0 = 1.003243
-    dx    = 495.4 − 500.0 × scale = −6.2216
-    dy    = 342.0 − 332.5 × scale = +8.4216
+    scale = 655.0 / 925.0 = 0.708108
+    dx    = 500 − 500 × scale = +145.946      （把常摆回 em 中心）
+    dy    = 315.5 − 332.5 × scale = +80.054   （竖直中心对齐 H）
 
-整套注音符号套同一个变换，因此它们彼此的相对大小与相对位置保持 ChillKai 的设计，
-只做「整批搬到成品的常上」这一次换算。
+这套尺子下注音符号比汉字小一圈：ㄅ 的墨迹从 851 缩到 602，顶边落在 635，与 H 的
+643 齐；作为注音（字旁标注）用，这个尺寸正好收进拉丁的字母高度带里，声调符号也就
+贴着字母顶边排。
 """
 
 from __future__ import annotations
@@ -36,7 +38,10 @@ ZHUYIN_RANGES = ((0x3005, 0x3005), (0x3105, 0x3129))
 """々 与 ㄅ–ㄩ。U+3105–3129 是 37 个声母韵母，U+3005 是汉字迭号。"""
 
 REFERENCE_CODEPOINT = 0x5E38
-"""拟合用的参照字：常。"""
+"""拟合用的参照字：常。它是尺子，量高度用。"""
+
+TARGET_CODEPOINT = 0x0048
+"""缩放目标：成品的 H。注音符号按大写字母的高度落位。"""
 
 
 class ZhuyinFit(NamedTuple):
@@ -45,14 +50,19 @@ class ZhuyinFit(NamedTuple):
     scale: float
     dx: float
     dy: float
-    note: str = "常字墨迹对齐：高度定 scale，左右中心定 dx，竖直中心定 dy"
+    note: str = "ChillKai 常的墨迹高度对成品的 H，左右归 em 中心，竖直中心对 H"
 
 
-CHILLKAI_ZHUYIN_FIT = ZhuyinFit(scale=1.003243, dx=-6.2216, dy=8.4216)
+CHILLKAI_ZHUYIN_FIT = ZhuyinFit(scale=0.708108, dx=145.946, dy=80.054)
 
 
-def fit_from_reference(font: TTFont, donor: TTFont, cp: int = REFERENCE_CODEPOINT) -> ZhuyinFit:
-    """量一遍参照字在两边墨迹框，算出 :data:`CHILLKAI_ZHUYIN_FIT` 的三个数。
+def fit_from_reference(
+    font: TTFont,
+    donor: TTFont,
+    ref_cp: int = REFERENCE_CODEPOINT,
+    target_cp: int = TARGET_CODEPOINT,
+) -> ZhuyinFit:
+    """量一遍参照字与成品的 H，算出 :data:`CHILLKAI_ZHUYIN_FIT` 的三个数。
 
     构建时不调用；需要重新拟合时单独跑它，把结果写回常量。
     """
@@ -70,11 +80,12 @@ def fit_from_reference(font: TTFont, donor: TTFont, cp: int = REFERENCE_CODEPOIN
             raise RuntimeError(f"{side} U+{codepoint:04X} 是空字形，不能当参照")
         return pen.bounds
 
-    target = ink(font, cp, "成品")
-    source = ink(donor, cp, "ChillKai ")
-    scale = (target[3] - target[1]) / (source[3] - source[1])
-    dx = (target[0] + target[2]) / 2 - (source[0] + source[2]) / 2 * scale
-    dy = (target[1] + target[3]) / 2 - (source[1] + source[3]) / 2 * scale
+    ruler = ink(donor, ref_cp, "ChillKai ")
+    target = ink(font, target_cp, "成品")
+    scale = (target[3] - target[1]) / (ruler[3] - ruler[1])
+    upem = font["head"].unitsPerEm
+    dx = upem / 2 - (ruler[0] + ruler[2]) / 2 * scale
+    dy = (target[1] + target[3]) / 2 - (ruler[1] + ruler[3]) / 2 * scale
     return ZhuyinFit(scale=scale, dx=dx, dy=dy)
 
 
@@ -167,7 +178,7 @@ def apply_chillkai_zhuyin(
 
         font.setGlyphOrder(order)
         logger.info(
-            "ChillKai：补入注音符号与 々 %d 个（s=%.6f dx=%.4f dy=%.4f，参照 U+%04X 墨迹对齐）",
+            "ChillKai：补入注音符号与 々 %d 个（s=%.6f dx=%.4f dy=%.4f，尺子 U+%04X 对 H）",
             len(added),
             fit.scale,
             fit.dx,
