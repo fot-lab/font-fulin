@@ -239,6 +239,9 @@ jobs:
           sf = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(sf)
 
+          # 附标分档的唯一实现放在 tone_marks 里，期望字宽直接取它
+          import tone_marks as tm
+
           font = TTFont("dist/FulinSemiFang-Regular.ttf")
           base = TTFont("build/inputs/ZhuqueFangsong.ttf", lazy=True)
           donor = TTFont("build/inputs/GowunBatang-Regular.ttf", lazy=True)
@@ -381,7 +384,7 @@ jobs:
               # 字宽按墨迹宽度分档，不以 donor × scale 为准。
               if cp in sf.GOWUN_ACCENTS:
                   box = outline(merged_set, name)
-                  expected = sf.accent_advance_for(round(box[2] - box[0]))
+                  expected = tm.accent_advance_for(round(box[2] - box[0]))
               else:
                   expected = round(donor["hmtx"][donor_cmap[cp]][0] * scale)
               if advance != expected:
@@ -411,7 +414,7 @@ jobs:
               glyph.recalcBounds(glyf)
               ink = glyph.xMax - glyph.xMin
               advance = hmtx[name][0]
-              expected = sf.accent_advance_for(ink)
+              expected = tm.accent_advance_for(ink)
               if advance != expected:
                   raise SystemExit(
                       f"U+{cp:04X} 字宽 {advance} ≠ 墨迹 {ink} 对应的 {expected}"
