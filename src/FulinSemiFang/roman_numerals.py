@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""补 Ⅺ Ⅻ（U+216A/B）：以 Ⅵ 的 I 位置为基准，用 Ⅹ 替换 Ⅴ 拼装。
+"""补 Ⅺ Ⅻ（U+216A/B）与 ⅺ ⅻ（U+217A/B）：以前导字母 + Ⅰ 的既有间距拼装。
 
-现状是罗马数字只到 Ⅹ，Ⅺ Ⅻ 缺失。Ⅵ 里的 Ⅴ 与 Ⅰ 在顶部衬线处已连成一条轮廓，
-因此按几何关系重新拼装一个字形：
+现状是罗马数字只到 Ⅹ / ⅹ，Ⅺ Ⅻ 与 ⅺ ⅻ 缺失。Ⅵ 里的 Ⅴ 与 Ⅰ 在顶部衬线处已连成
+一条轮廓，因此按几何关系重新拼装一个字形：
 
 1. 左墨迹对齐：把 Ⅹ 平移到 Ⅵ 首字母 Ⅴ 的 xMin 上；
 2. 宽度补偿：Ⅹ 比 Ⅴ 窄 delta，Ⅰ 的墨迹左缘随之平移 delta，
    维持 Ⅵ 里「Ⅰ 左缘 − Ⅴ 右缘」的间距；
 3. 第二个 Ⅰ：按 Ⅶ 与 Ⅵ 的 advance 差作为步距接在后面（Ⅻ 用）。
 
-整字写成简单字形，轮廓合并到字形本身；cmap 只往现有的 format 4 /
-format 12 子表里加条目。
+小写系列（ⅺ ⅻ）走同一套规则，参照件换成 ⅰ ⅴ ⅵ ⅶ ⅹ。整字写成简单字形，
+轮廓合并到字形本身；cmap 只往现有的 format 4 / format 12 子表里加条目。
 
 用法：
     python src/FulinSemiFang/roman_numerals.py --font in.ttf --out out.ttf
@@ -80,7 +80,11 @@ def build_series(font: TTFont, series: Series, logger: logging.Logger) -> dict[i
     targets = {series.eleven: 1, series.twelve: 2}
     todo = {cp: count for cp, count in targets.items() if cp not in cmap}
     if not todo:
-        logger.info("%s罗马数字 Ⅺ Ⅻ 已存在，跳过", series.label)
+        logger.info(
+            "%s罗马数字 %s 已存在，跳过",
+            series.label,
+            "、".join(f"U+{cp:04X}" for cp in targets),
+        )
         return {}
 
     references = {

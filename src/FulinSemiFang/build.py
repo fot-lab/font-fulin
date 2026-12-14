@@ -1655,8 +1655,9 @@ def _finalize_merged(
             # 制表符整区从 LXGW WenKai 引入，只做 em 对齐，不与 Gowun / ChillKai 混用。
             apply_symtab(font, symtab_source, logger)
         if roman_xi:
-            # 罗马数字 Ⅺ Ⅻ：以 Ⅵ 里 Ⅰ 的位置为基准，用 Ⅹ 替换 Ⅴ 拼装，排在所有换字之后。
-            add_missing_roman_numerals(font, logger)
+            # 罗马数字 Ⅺ Ⅻ 与 ⅺ ⅻ：以 Ⅵ / ⅵ 里 Ⅰ / ⅰ 的位置为基准，用 Ⅹ / ⅹ 替换前导字母拼装，
+            # 排在所有换字之后。
+            add_missing_roman_numerals(font, logger, lowercase=True)
         merged_cmap = font.getBestCmap()
         adopted_names = {merged_cmap[cp] for cp in adopted if cp in merged_cmap}
         prune_foreign_substitutions(font, adopted_names, logger)
@@ -1891,8 +1892,8 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=False,
         help=(
-            "补罗马数字 Ⅺ Ⅻ（U+216A/B）：以 Ⅵ 里 Ⅰ 的位置为基准，"
-            "用 Ⅹ 替换 Ⅴ 拼装（默认关闭）"
+            "补罗马数字 Ⅺ Ⅻ 与 ⅺ ⅻ（U+216A/B、U+217A/B）：以 Ⅵ / ⅵ 里 Ⅰ / ⅰ 的位置为基准，"
+            "用 Ⅹ / ⅹ 替换前导字母拼装（默认关闭）"
         ),
     )
     parser.add_argument(
