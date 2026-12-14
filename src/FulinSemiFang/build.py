@@ -59,6 +59,11 @@ _MODULE_DIR = Path(__file__).resolve().parent
 if str(_MODULE_DIR) not in sys.path:
     sys.path.insert(0, str(_MODULE_DIR))
 
+from chillkai_zhuyin import (  # noqa: E402
+    CHILLKAI_ZHUYIN_FIT,
+    ZHUYIN_RANGES,
+    apply_chillkai_zhuyin,
+)
 from latin_marks import LATIN_RANGES, rebase_latin_composites  # noqa: E402
 from own_script_flatten import FREEZE_RANGES, freeze_own_script_composites  # noqa: E402
 
@@ -1597,6 +1602,7 @@ def _finalize_merged(
     adopted_codepoints: list[int] | None = None,
     outline_donor: Path | None = None,
     chillkai_source: Path | None = None,
+    zhuyin_source: Path | None = None,
     stix_source: Path | None = None,
     symtab_source: SymtabImport | None = None,
     own_script_flatten: bool = True,
@@ -1632,6 +1638,9 @@ def _finalize_merged(
         if chillkai_source is not None:
             # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字。
             apply_chillkai_digits(font, chillkai_source, logger)
+        if zhuyin_source is not None:
+            # 注音符号与 々：zhuque 与 Gowun 都没有，按常字墨迹对齐从 ChillKai 引入。
+            apply_chillkai_zhuyin(font, zhuyin_source, logger, CHILLKAI_ZHUYIN_FIT)
         if stix_source is not None:
             # 数学运算符整区换成 STIX Two Math（∂ 除外），必须排在 Gowun 之后。
             apply_stix_math(font, stix_source, logger)
@@ -1659,7 +1668,7 @@ def _finalize_merged(
             version_text,
             revision,
             digit_source is not None,
-            chillkai_source is not None,
+            chillkai_source is not None or zhuyin_source is not None,
             stix_source is not None,
             (symtab_source.copyright,) if symtab_source is not None else (),
         )
@@ -1780,6 +1789,19 @@ def build_parser() -> argparse.ArgumentParser:
             "从 ChillKai 补 zhuque 与 Gowun 都缺的带圈带点数字："
             "⓵–⓾（U+24F5–24FE）、⒈–⒛（U+2488–249B）。裸开关用仓库内"
             " ChillKai.ttf，也可显式给路径"
+        ),
+    )
+    parser.add_argument(
+        "--chillkai-zhuyin",
+        dest="chillkai_zhuyin",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_CHILLKAI,
+        help=(
+            "从 ChillKai 引入注音符号 ㄅ–ㄩ（U+3105–3129）与汉字迭号 々"
+            "（U+3005）：zhuque 与 Gowun 都没有这批字。落地参数按常字墨迹高度、"
+            "左右中心与竖直中心对齐一次拟合，构建时只读取。裸开关用仓库内"
+            " ChillKai.ttf，也可显式给路径（默认关闭）"
         ),
     )
     parser.add_argument(
@@ -1937,6 +1959,16 @@ def main(argv: list[str] | None = None) -> int:
         if not chillkai_ttf.is_file():
             raise FileNotFoundError(f"ChillKai TTF not found: {chillkai_ttf}")
         logger.info("启用 ChillKai 补字（带圈带点数字）：%s", chillkai_ttf)
+    zhuyin_ttf = None
+    if args.chillkai_zhuyin is not None:
+        zhuyin_ttf = args.chillkai_zhuyin.resolve()
+        if not zhuyin_ttf.is_file():
+            raise FileNotFoundError(f"ChillKai TTF not found: {zhuyin_ttf}")
+        logger.info(
+            "启用 ChillKai 补字（注音符号与 々，%d 段码位；常字墨迹对齐 s=%.6f）",
+            len(ZHUYIN_RANGES),
+            CHILLKAI_ZHUYIN_FIT.scale,
+        )
     stix_ttf = None
     if args.stix_math is not None:
         stix_path = args.stix_math.resolve()
@@ -1999,13 +2031,14 @@ def main(argv: list[str] | None = None) -> int:
             version_text,
             revision,
             logger,
-            simonetta_ttf,
-            base_path,
-            adopted,
-            donor_ttf,
-            chillkai_ttf,
-            stix_ttf,
-            symtab_source,
+            digit_source=simonetta_ttf,
+            base_path=base_path,
+            adopted_codepoints=adopted,
+            outline_donor=donor_ttf,
+            chillkai_source=chillkai_ttf,
+            zhuyin_source=zhuyin_ttf,
+            stix_source=stix_ttf,
+            symtab_source=symtab_source,
             own_script_flatten=args.own_script_flatten,
             latin_marks=args.latin_marks,
         ),
