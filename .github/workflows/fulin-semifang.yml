@@ -705,9 +705,9 @@ jobs:
               def parts_for(cp):
                   if 0x2488 <= cp <= 0x249B:
                       return [ord(ch) for ch in str(cp - 0x2487)] + [cn.PERIOD]
-                  if cp == 0x1F10A:
-                      return [0x0039, cn.COMMA]
-                  return [0x0030 + (cp - 0x1F100), cn.PERIOD]
+                  if cp == 0x1F100:
+                      return [0x0030, cn.PERIOD]
+                  return [0x0030 + (cp - 0x1F101), cn.COMMA]
 
               off = []
               for cp, name in zip(cps, names):

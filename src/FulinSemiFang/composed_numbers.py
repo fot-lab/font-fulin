@@ -3,7 +3,7 @@
 涵盖两族字符，本来都是「一个数字 + 一个标点」，和正文里的 `1.` `2,` 是同一套笔画：
 
     ⒈ ⒕⒛   U+2488–249B   ←  1 + . / 1 + 4 + . / 2 + 0 + .
-    🄀 … 🄊  U+1F100–1F10A  ←  0 + . … 9 + . / 9 + ,
+    🄀 🄊    U+1F100–1F10A  ←  0 + . / 9 + ,（U+1F101–1F10A 是 0,–9,）
 
 与其从外部字体搬一套尺寸不同的序号，不如直接取本字体自己的数字与标点，在同一个字形里
 按各自的字宽排下去，再合成一个新字形。每个部件的横向位置就是前面部件 advance 的累加，
@@ -53,11 +53,10 @@ def _compositions() -> list[tuple[int, tuple[int, ...]]]:
     specs: list[tuple[int, tuple[int, ...]]] = []
     for number, cp in enumerate(DOTTED_NUMBERS, start=1):
         specs.append((cp, (*_digit_sequence(number), PERIOD)))
-    for offset, cp in enumerate(DIGIT_PUNCTUATION):
-        if cp == DIGIT_PUNCTUATION[-1]:
-            specs.append((cp, (DIGITS[-1], COMMA)))
-        else:
-            specs.append((cp, (DIGITS[offset], PERIOD)))
+    # U+1F100 是「0 + 句点」，U+1F101–1F10A 是「0–9 + 逗点」（DIGIT ZERO COMMA … NINE COMMA）。
+    specs.append((DIGIT_PUNCTUATION[0], (DIGITS[0], PERIOD)))
+    for offset, cp in enumerate(DIGIT_PUNCTUATION[1:]):
+        specs.append((cp, (DIGITS[offset], COMMA)))
     return specs
 
 
