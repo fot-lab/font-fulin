@@ -176,6 +176,8 @@ jobs:
             --chillkai-digits external/Chillkai-release/ChillKai/ChillKai.ttf \
             --stix-math external/stixfonts/source/STIXTwoMath.ufo \
             --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
+            --own-script-flatten \
+            --latin-marks donor \
             --work-root build \
             --batch-size 500 \
             --output-dir dist \
@@ -443,6 +445,118 @@ jobs:
               f"字宽 = Gowun × {scale:.4f}；지 底=汉字底（{ji_min:.0f}），"
               f"逗号底=分号底（{comma_min:.0f}），韩文底中位 {ko_min:.0f}，"
               f"拉丁基线={landing:.0f}（zhuque {params.offset_latin:.0f}），无跨设计替换"
+          )
+          PY
+
+      # 基础字母同源门禁：西里尔/希腊的冻结与拉丁附标重排都是构建期的动作，
+      # 这里只看结果——冻结区不许剩跨源复合字，拉丁区不许剩「供体基字 + 附标组件」
+      # 的混搭复合字，抽样的附标落点必须落在供体自己的基字—附标关系上。
+      - name: Verify own-script freeze and Latin mark placement
+        shell: bash
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import sys
+
+          sys.path.insert(0, "src/FulinSemiFang")
+          import latin_marks as lm
+          import own_script_flatten as osf
+          from fontTools.ttLib import TTFont
+
+          spec = importlib.util.spec_from_file_location("sf", "src/FulinSemiFang/build.py")
+          sf = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(sf)
+
+          font = TTFont("dist/FulinSemiFang-Regular.ttf")
+          base = TTFont("build/inputs/ZhuqueFangsong.ttf", lazy=True)
+          donor = TTFont("build/inputs/GowunBatang-Regular.ttf", lazy=True)
+          scale = sf._donor_params(base, donor).scale
+
+          cmap, dcmap = font.getBestCmap(), donor.getBestCmap()
+          glyf, hmtx = font["glyf"], font["hmtx"]
+          glyph_set = font.getGlyphSet()
+          replaced = {cmap[cp] for cp in dcmap if cp in cmap}
+          marks = {cmap[cp] for cp in cmap if lm.in_ranges(cp, lm.MARK_RANGES)}
+
+          left = [
+              f"U+{cp:04X}"
+              for cp, name in cmap.items()
+              if lm.in_ranges(cp, osf.FREEZE_RANGES)
+              and glyf[name].isComposite()
+              and osf.component_roots(glyf[name], glyf) & replaced
+          ]
+          if left:
+              raise SystemExit(f"冻结区仍有 {len(left)} 个复合字引用供体字形：{left[:5]}")
+
+          # 拉丁复合字里只要还挂着供体给的附标，位移就还是基底那一套：
+          # 这类字形必须已被重排并展平成简单轮廓。
+          mixed = [
+              f"U+{cp:04X}"
+              for cp, name in cmap.items()
+              if lm.in_ranges(cp, lm.LATIN_RANGES)
+              and glyf[name].isComposite()
+              and any(
+                  lm._norm_name(c.glyphName) in replaced
+                  and lm._norm_name(c.glyphName) in marks
+                  for c in glyf[name].components
+              )
+          ]
+          if mixed:
+              raise SystemExit(f"仍有 {len(mixed)} 个复合字挂着供体附标：{mixed[:5]}")
+
+          metrics = lm.measure_donor_relations(donor)
+          samples = (
+              (0x01CE, "a", 0x030C),
+              (0x01D1, "O", 0x030C),
+              (0x01D2, "o", 0x030C),
+              (0x01D4, "u", 0x030C),
+              (0x1E0D, "d", 0x0323),
+              (0x1E20, "G", 0x0304),
+          )
+          for cp, base_char, mark_cp in samples:
+              name, base_name = cmap[cp], cmap[ord(base_char)]
+              relation = metrics.marks[mark_cp]
+              # 与重排同一套取值：位移优先按基字，基字没样本时退回该附标的中位
+              want_dx = metrics.bases.get(base_char, relation.dx) * scale
+              base_glyph = glyf[base_name]
+              if base_glyph.isComposite():
+                  base_glyph.recalcBounds(glyf)
+              boxes = lm._contour_bounds(glyph_set, name)
+              if relation.above:
+                  chosen = [b for b in boxes if b[1] >= base_glyph.yMax - 25]
+                  edge = base_glyph.yMax + relation.gap * scale
+              else:
+                  chosen = [b for b in boxes if b[3] <= base_glyph.yMin + 25]
+                  edge = base_glyph.yMin - relation.gap * scale
+              if not chosen:
+                  raise SystemExit(f"U+{cp:04X} 找不到附标轮廓")
+              mark_box = (
+                  min(b[0] for b in chosen),
+                  min(b[1] for b in chosen),
+                  max(b[2] for b in chosen),
+                  max(b[3] for b in chosen),
+              )
+              got_dx = (mark_box[0] + mark_box[2]) / 2 - (
+                  base_glyph.xMin + base_glyph.xMax
+              ) / 2
+              got_edge = mark_box[1] if relation.above else mark_box[3]
+              if abs(got_dx - want_dx) > 6 or abs(got_edge - edge) > 6:
+                  raise SystemExit(
+                      f"U+{cp:04X} 附标偏离供体关系："
+                      f"dx {got_dx:.0f}≠{want_dx:.0f} / 边距 {got_edge:.0f}≠{edge:.0f}"
+                  )
+              if hmtx[name][0] != hmtx[base_name][0]:
+                  raise SystemExit(
+                      f"U+{cp:04X} 字宽 {hmtx[name][0]} ≠ 基字 {base_name} 的 "
+                      f"{hmtx[base_name][0]}"
+                  )
+
+          for handle in (font, base, donor):
+              handle.close()
+          print(
+              f"同源门禁通过：冻结区 {len(osf.FREEZE_RANGES)} 段无跨源复合字，"
+              f"拉丁区 0 个混搭复合字，抽样 {len(samples)} 个附标落点与供体关系一致"
+              f"（缩放 {scale:.4f}）"
           )
           PY
 
