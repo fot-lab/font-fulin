@@ -175,6 +175,7 @@ jobs:
             --gowun-instance Regular \
             --chillkai-digits external/Chillkai-release/ChillKai/ChillKai.ttf \
             --compose-numbers \
+            --paren-ideographs \
             --chillkai-zhuyin external/Chillkai-release/ChillKai/ChillKai.ttf \
             --stix-math external/stixfonts/source/STIXTwoMath.ufo \
             --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
@@ -827,6 +828,66 @@ jobs:
               if abs((box[0] + box[2]) / 2 - advance / 2) > 2:
                   raise SystemExit(f"U+{cp:04X} 带圈数字没居中")
 
+          font.close()
+          PY
+
+      - name: Verify parenthesized ideographs ㈠–㈩ reuse the ⑴ brackets
+        shell: bash
+        run: |
+          python - <<'PY'
+          import sys
+
+          sys.path.insert(0, "src/FulinSemiFang")
+          import parenthesized_ideographs as pi
+          from fontTools.pens.boundsPen import BoundsPen
+          from fontTools.pens.recordingPen import RecordingPen
+          from fontTools.ttLib import TTFont
+
+          font = TTFont("dist/FulinSemiFang-Regular.ttf")
+          cmap, glyph_set = font.getBestCmap(), font.getGlyphSet()
+
+          def ink(name):
+              pen = BoundsPen(glyph_set)
+              glyph_set[name].draw(pen)
+              return pen.bounds
+
+          def contours(name):
+              pen = RecordingPen()
+              glyph_set[name].draw(pen)
+              return sum(1 for op, _ in pen.value if op == "closePath")
+
+          template = cmap.get(pi.TEMPLATE)
+          if template is None:
+              raise SystemExit(f"缺括号参照字形 U+{pi.TEMPLATE:04X}（⑴）")
+          template_advance = font["hmtx"][template][0]
+          template_ink = ink(template)
+
+          off = []
+          for codepoint, hanzi in pi.HANZI_NUMBERS:
+              if codepoint not in cmap:
+                  raise SystemExit(f"U+{codepoint:04X} 缺失")
+              name = cmap[codepoint]
+              if not name.endswith(pi.NAME_SUFFIX):
+                  raise SystemExit(f"U+{codepoint:04X} 指向 {name}，不是拼装字形")
+              if font["hmtx"][name][0] != template_advance:
+                  raise SystemExit(
+                      f"U+{codepoint:04X} 字宽 {font['hmtx'][name][0]} ≠ ⑴ 的 {template_advance}"
+                  )
+              box = ink(name)
+              if any(abs(a - b) > 2 for a, b in zip(box, template_ink)):
+                  off.append(f"U+{codepoint:04X} {tuple(round(v) for v in box)}")
+              if contours(name) < 3:
+                  raise SystemExit(
+                      f"U+{codepoint:04X} 只有 {contours(name)} 条轮廓，括号之外没有汉字"
+                  )
+
+          if off:
+              raise SystemExit(f"{len(off)} 个带括号汉字数字越出 ⑴ 的墨迹框：{off[:4]}")
+          print(
+              f"带括号汉字数字门禁通过：{len(pi.HANZI_NUMBERS)} 个码位由 ⑴ 的括号与 "
+              f"一–十 拼出，字宽 {template_advance}，墨迹框与 ⑴ 一致 "
+              f"{tuple(round(v) for v in template_ink)}"
+          )
           font.close()
           PY
 
