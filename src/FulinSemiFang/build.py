@@ -66,7 +66,7 @@ from chillkai_zhuyin import (  # noqa: E402
 )
 from latin_marks import LATIN_RANGES, rebase_latin_composites  # noqa: E402
 from own_script_flatten import FREEZE_RANGES, freeze_own_script_composites  # noqa: E402
-from tone_marks import TONE_MARKS, align_spacing_advances  # noqa: E402
+from tone_marks import GOWUN_ACCENTS, align_spacing_advances  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "src"
@@ -983,9 +983,9 @@ def apply_donor_transform(
         else:
             logger.warning("--latin-marks keep：拉丁附标保留基底位移，仅供对照")
 
-        # 五个间格声调符号（拼音与注音共用）：Gowun 给的字宽与基底差一大截，
-        # 统一回到基底的宽度，墨迹重新居中。必须在 latin redraw 之后。
-        align_spacing_advances(font, base_path, logger)
+        # Gowun 带来的西文附标（五个声调符号与同族的间格附标）：轮廓与字高跟随供体，
+        # 字宽原本各自为政（398 / 565 / 600），按墨迹宽度分档收紧并居中。必须在 latin redraw 之后。
+        align_spacing_advances(font, logger)
 
         logger.info(
             "供体参数 s=%.6f  b=%.1f；韩文锚点（지）d_ko=%.3f（dy=%.3f，体高比 %.2f）；"

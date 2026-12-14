@@ -21,6 +21,11 @@ zhuque 基底与 Gowun 都没有 U+3105–3129（注音符号）与 U+3005（々
 这套尺子下注音符号比汉字小一圈：ㄅ 的墨迹从 851 缩到 602，顶边落在 635，与 H 的
 643 齐；作为注音（字旁标注）用，这个尺寸正好收进拉丁的字母高度带里，声调符号也就
 贴着字母顶边排。
+
+字宽跟着同一比例收：ChillKai 这批字都是 1 em 全角，直接照 1 em 摆进成品会让墨迹
+（286–584 单位）两侧各空出 200 单位以上，声调符号跟在后面像隔了一格。改按缩放比收
+到 :data:`ZHUYIN_ADVANCE`＝708（＝upem × scale，取整），墨迹左右边距回到 62–62，
+与 ChillKai 自己的疏密比例一致（源字体墨迹 702 / em 1000，边距 149，乘 0.708 得 105）。
 """
 
 from __future__ import annotations
@@ -54,6 +59,13 @@ class ZhuyinFit(NamedTuple):
 
 
 CHILLKAI_ZHUYIN_FIT = ZhuyinFit(scale=0.708108, dx=145.946, dy=80.054)
+
+ZHUYIN_ADVANCE = round(1000 * CHILLKAI_ZHUYIN_FIT.scale)
+"""注音符号的字宽：upem × scale 取整（1,000 × 0.708108 → 708）。
+
+供体是 1 em 全角，照 1 em 摆进成品会让墨迹两侧各空出 200 单位以上，声调符号跟在后
+面像隔了一格。按同一比例收，疏密与 ChillKai 自己的排法一致。
+"""
 
 
 def fit_from_reference(
@@ -136,9 +148,9 @@ def apply_chillkai_zhuyin(
 ) -> list[int]:
     """把 ChillKai 的注音符号与 々 搬进成品，套同一个缩放加平移。
 
-    只补成品还空着的码位；已有映射的保持不动。字宽跟着字形一起缩放的规则是
-    「按比例缩，占满 em 的仍是 em」：ChillKai 这批字都是 1 em 宽的全角字，缩放后
-    仍是成品的一个全角，横向排下去不会累积偏移。返回补入的码位。
+    只补成品还空着的码位；已有映射的保持不动。字宽跟着同一比例收：供体是 1 em 全角
+    的，落到 :data:`ZHUYIN_ADVANCE`，墨迹随批次一起左移，使 em 中心落到新字宽的
+    中心；供体不是全角的，按缩放比算并同样居中。返回补入的码位。
     """
     donor = TTFont(str(donor_path), lazy=True)
     try:
@@ -153,7 +165,6 @@ def apply_chillkai_zhuyin(
         merged_cmap = font.getBestCmap()
         order = font.getGlyphOrder()
         taken = set(order)
-        transform = Transform(fit.scale, 0, 0, fit.scale, fit.dx, fit.dy)
 
         added: list[int] = []
         skipped: list[int] = []
@@ -167,11 +178,15 @@ def apply_chillkai_zhuyin(
                 if donor_name is None:
                     missing.append(cp)
                     continue
-                glyph = _flat_glyph(donor_set, donor_name, transform)
                 advance, _lsb = donor["hmtx"][donor_name]
-                scaled = round(advance * fit.scale)
                 if advance == upem_source:
-                    scaled = upem_target
+                    scaled = ZHUYIN_ADVANCE
+                else:
+                    scaled = round(advance * fit.scale)
+                # 拟合把 em 中心摆到成品 upem/2，再挪到新字宽的中心
+                shift = upem_target / 2 - scaled / 2
+                transform = Transform(fit.scale, 0, 0, fit.scale, fit.dx - shift, fit.dy)
+                glyph = _flat_glyph(donor_set, donor_name, transform)
                 name = _append_outline(font, glyph, cp, scaled, order, taken)
                 merged_cmap[cp] = name
                 added.append(cp)

@@ -375,10 +375,11 @@ jobs:
               name = cmap[cp]
               names.add(name)
               advance = hmtx[name][0]
-              # 五个间格声调符号的字宽回到基底：拼音与注音共用这五个码位，
-              # Gowun 给的字宽与基底不一个量级，统一按基底的宽度落地。
-              if cp in sf.TONE_MARKS:
-                  expected = base["hmtx"][base_cmap[cp]][0]
+              # Gowun 的间格附标（声调符号与同族附标）：轮廓与字高跟随供体，
+              # 字宽按墨迹宽度分档，不以 donor × scale 为准。
+              if cp in sf.GOWUN_ACCENTS:
+                  box = outline(merged_set, name)
+                  expected = sf.accent_advance_for(round(box[2] - box[0]))
               else:
                   expected = round(donor["hmtx"][donor_cmap[cp]][0] * scale)
               if advance != expected:
@@ -398,6 +399,26 @@ jobs:
 
           if hmtx[cmap[0x3000]][0] != 1000:
               raise SystemExit("U+3000 必须保持 1 em")
+
+          # 附标族逐个核对：ˊ ˋ 由基底的复合字改造而来，不在采纳清单里，这里一并查
+          for cp in sf.GOWUN_ACCENTS:
+              if cp not in cmap:
+                  raise SystemExit(f"附标族缺 U+{cp:04X}")
+              name = cmap[cp]
+              glyph = glyf[name]
+              glyph.recalcBounds(glyf)
+              ink = glyph.xMax - glyph.xMin
+              advance = hmtx[name][0]
+              expected = sf.accent_advance_for(ink)
+              if advance != expected:
+                  raise SystemExit(
+                      f"U+{cp:04X} 字宽 {advance} ≠ 墨迹 {ink} 对应的 {expected}"
+                  )
+              if hmtx[name][1] != glyph.xMin:
+                  raise SystemExit(f"U+{cp:04X} lsb 未按墨迹重算")
+              centre = (glyph.xMin + glyph.xMax) / 2 - advance / 2
+              if abs(centre) > 2:
+                  raise SystemExit(f"U+{cp:04X} 墨迹没居中，偏 {centre:+.1f}")
 
           # 韩文走 지 锚点：지 的墨迹底必须落在汉字底上
           han_top, han_min = sf._body_median(font, lambda cp: 0x4E00 <= cp <= 0x9FFF)
@@ -586,7 +607,9 @@ jobs:
           cmap, dcmap = font.getBestCmap(), donor.getBestCmap()
           merged_set, donor_set = font.getGlyphSet(), donor.getGlyphSet()
           upem = font["head"].unitsPerEm
-          transform = Transform(fit.scale, 0, 0, fit.scale, fit.dx, fit.dy)
+          want_advance = cz.ZHUYIN_ADVANCE
+          shift = upem / 2 - want_advance / 2
+          transform = Transform(fit.scale, 0, 0, fit.scale, fit.dx - shift, fit.dy)
 
           cps = [cp for lo, hi in cz.ZHUYIN_RANGES for cp in range(lo, hi + 1)]
           missing = [f"U+{cp:04X}" for cp in cps if cp not in cmap]
@@ -603,9 +626,9 @@ jobs:
               name = cmap[cp]
               if not name.endswith(".chillkai"):
                   raise SystemExit(f"U+{cp:04X} 指向 {name}，不是从 ChillKai 引来的字形")
-              if font["hmtx"][name][0] != upem:
+              if font["hmtx"][name][0] != want_advance:
                   raise SystemExit(
-                      f"U+{cp:04X} 字宽 {font['hmtx'][name][0]} ≠ 全角 {upem}"
+                      f"U+{cp:04X} 字宽 {font['hmtx'][name][0]} ≠ {want_advance}"
                   )
               want = ink(donor_set, dcmap[cp], transform)
               got = ink(merged_set, name)
@@ -623,8 +646,8 @@ jobs:
           donor.close()
           print(
               f"注音门禁通过：{len(cps)} 个码位全部来自 ChillKai，"
-              f"墨迹落在 s={fit.scale:.6f} dx={fit.dx:.4f} dy={fit.dy:.4f} 的定值变换上，"
-              f"字宽全角 {upem}，参照字常未变"
+              f"墨迹落在 s={fit.scale:.6f} dx={fit.dx - shift:.4f} dy={fit.dy:.4f} 的定值变换上，"
+              f"字宽 {want_advance}，参照字常未变"
           )
           PY
 
