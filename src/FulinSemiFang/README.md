@@ -33,6 +33,7 @@ U+2200–22FF 改由 STIX Two Math 提供，同样从仓库内的 UFO 源码编�
 | 制表符 U+2500–257F（`--lxgw-symtab`，默认开启） | [LXGW WenKai 霞鹜文楷](https://github.com/lxgw/LxgwWenKai)（基于 Fontworks Klee One） | Copyright 2021-2026 LXGW；Copyright 2020 The Klee Project Authors | SIL OFL 1.1（含保留字体名「霞鹜／落霞孤鹜／LXGW」，本产物未使用这些名称） |
 | 数学运算符 U+2200–22FF（`--stix-math`，默认开启；∂ U+2202 除外） | [STIX Two Math](https://github.com/stipub/stixfonts) | Copyright 2001-2021 The STIX Fonts Project Authors | SIL OFL 1.1 |
 | 带圈带点数字 ⓵–⓾ ⒈–⒛（`--chillkai-digits`） | ChillKai 2.000 内的 Gentium 与全字库正楷体 | Copyright (c) 2003-2022 SIL International；Copyright (c) 2022 Ministry of Digital Affairs | SIL OFL 1.1（ChillKai发布者同时提供 OGDL 1.0 和 OFL 二者择一） |
+| 注音符号 ㄅ–ㄩ 与 々（`--chillkai-zhuyin`） | ChillKai 2.000 内的全字库正楷体 | Copyright (c) 2022 Ministry of Digital Affairs | SIL OFL 1.1（同上，二者择一） |
 
 可选：构建时显式给出 `--simonetta` 会让 [Simonetta](https://github.com/librefonts/simonetta) （Copyright 2011 BrownFox,
 Reserved Font Name "Simonetta", SIL OFL 1.1）的 10 个数字覆盖 Gowun 数字，属旧方案，
@@ -74,6 +75,30 @@ STIX 取自仓库内 `external/stixfonts/source/STIXTwoMath.ufo`（upem 1000）�
 这批字形在 ChillKai 内出自 Gentium（SIL International）与数位发展部字形。ChillKai
 原发布把这批同时挂在「政府资料开放授权条款 1.0」和 OFL 1.1 下，任选其一即可；本包
 统一按 OFL 1.1 分发。仓库只收 `ChillKai.ttf`， woff/woff2 没有被实际使用。
+
+## 注音符号与 々：ChillKai（`--chillkai-zhuyin`，默认关闭）
+
+zhuque 基底与 Gowun 都没有 U+3105–3129（ㄅ–ㄩ，37 个）与 U+3005（々），这批字在成品里
+一直是缺口。`chillkai_zhuyin.py` 把它们从 ChillKai 搬进来，只填空位。
+
+落地参数按墨迹定，不按 em 框：两边的 em 框与字身框并不重合，照 em 换算会让一批本来
+大小不一的字母整体错位。定值的参照字是常 U+5E38（字重满框、两边都有），让它的墨迹在
+两边对齐——高度定 `scale`、左右中心定 `dx`、竖直中心定 `dy`：
+
+    成品     常 bbox=(65, −122, 925.8, 806)  h=928.0  xc=495.4  yc=342.0
+    ChillKai 常 bbox=(123, −130, 877, 795)   h=925.0  xc=500.0  yc=332.5
+
+    scale = 928.0 / 925.0 = 1.003243
+    dx    = 495.4 − 500.0 × scale = −6.2216
+    dy    = 342.0 − 332.5 × scale = +8.4216
+
+三个数一次拟合好写在 `chillkai_zhuyin.CHILLKAI_ZHUYIN_FIT` 里，构建时只读取，不再从
+两个字体的现成字形反推。整套注音符号套同一个变换，所以它们彼此的相对大小与相对位置
+保持 ChillKai 的设计，只做「整批搬到成品的常上」这一次换算。字宽按「占满 em 的仍是 em」
+处理：这批在 ChillKai 里都是 1 em 全角，成品里也保持一个全角。
+
+`chillkai_zhuyin.fit_from_reference()` 是同一套拟合的实现，需要重新定值时单独跑它，
+把结果写回常量。
 
 ## 许可
 

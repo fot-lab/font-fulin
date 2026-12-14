@@ -272,9 +272,33 @@ zhuque 与 Gowun 都没有的两块码位由 ChillKai 补齐：
 
 新增字形命名 `uni<CP>.chillkai`，同时同步 `glyphOrder`、`glyf`、`hmtx` 与全部 cmap 子表（format 4/12 均能承载 BMP）。启用时 `name` ID 0 前置 `Copyright (c) 2018-2022 ChillType (ChillKai).`（该字体 name ID 13 允许在 OGDL 1.0 与 SIL OFL 1.1 之间二选一，仓库内 `external/Chillkai-release/` 带 OFL 文本）。
 
-顺带效果：GB2312 缺口从 70 降到 50（补上 ⒈–⒛）。剩下 50 个（々、㈠–㈩、Ⅺ Ⅻ、ㄅ–ㄩ）ChillKai 其实全都有，但不在本开关的码区内；若要把开关扩成「GB2312 缺口兜底」，只需再加这几个小区间。
+顺带效果：GB2312 缺口从 70 降到 50（补上 ⒈–⒛）。剩下 50 个里 38 个（々 与 ㄅ–ㄩ）由 `--chillkai-zhuyin` 补齐（见下节），余 12 个（㈠–㈩、Ⅺ Ⅻ）仍空。
 
 **曾经用过 ChillKai 补数学运算符（已废除）**：早期版本用同一个开关（`--chillkai-gentium-numath`）把 U+2200–22FF 缺的 208 个码位从 ChillKai 补进来，按当时成品已有的 48 个 Gowun 数学符号的体高中位数/底边中位数定标（scale 1.0894、dy 8.86）。该做法把两套设计（Gowun 的 48 个 + ChillKai 的 208 个）混在同一区里，笔画风格与纵向比例都不统一，现整区改为 STIX Two Math，开关收窄为 `--chillkai-digits`。
+
+## 注音符号与 々：从 ChillKai 搬，按常字墨迹定标（`--chillkai-zhuyin`，默认关闭）
+
+U+3005（々）与 U+3105–3129（ㄅ–ㄩ）共 38 个码位在基底 zhuque 与 Gowun 里都是空的，成品此前 0/38。开关打开后整批从 ChillKai 引入，只填空位。`chillkai_zhuyin.py` 独立维护，`build.py` 只按开关调用。
+
+**定标不按 em 框**。两套字体都是 1000 upem，但 em 框与字身框并不重合，照 em 换算会让这批本来大小不一的字母整体错位。改为量墨迹：取常 U+5E38 当参照（字重满框、两边都有），高度定 `scale`、左右中心定 `dx`、竖直中心定 `dy`。
+
+| | bbox | 高 | x 中心 | y 中心 |
+|---|---|---|---|---|
+| 成品 常 | (65, −122, 925.8, 806) | 928.0 | 495.4 | 342.0 |
+| ChillKai 常 | (123, −130, 877, 795) | 925.0 | 500.0 | 332.5 |
+
+\[ \text{scale} = \frac{928.0}{925.0} = 1.003243,\quad dx = 495.4 - 500.0 \times \text{scale} = -6.2216,\quad dy = 342.0 - 332.5 \times \text{scale} = +8.4216 \]
+
+三个数拟合一次后写成 `chillkai_zhuyin.CHILLKAI_ZHUYIN_FIT`，构建时只读取、不重算；`fit_from_reference()` 是同一套拟合的实现，需要重新定值时单独跑。整套注音符号套同一个变换，所以它们彼此的相对大小与相对位置保持 ChillKai 的设计。
+
+**字宽**：这批在 ChillKai 里都是 1 em 全角（advance = upem），成品里也保持一个全角，横向排下去不累积偏移。判据是「供体字宽等于供体 upem」。
+
+**实测**（本地 Regular 构建，62.1 s，字形 26,101 → 26,139）：
+
+- 38 个码位全部补齐，命名 `uni<CP>.chillkai`，advance 全为 1000。
+- 参照字常未变：`h=928.0`、`xc=495.4`、`yc=342.0`，与补字前逐数一致。
+- 墨迹高度 155.2（ㄧ，一横只占中间）–913.2（ㄔ），中位 777.7，宽度与位置随 ChillKai 原样落位，例如 ㄅ `(140.0, −66.8, 844.0, 784.0)`。
+- 门禁逐字复算：每个码位的成品 bbox 与「供体 bbox × scale + (dx, dy)」偏差 ≤ 2，超出即报错；参照字常的墨迹高度须仍为 928。
 
 ## 第四来源：STIX Two Math（数学运算符区 U+2200–22FF，默认开启）
 
@@ -394,6 +418,7 @@ zhuque 上游只有 Regular、不提供斜体，FulinSemiFang 作为以 zhuque �
 - **采纳门禁**：先断言 `build/inputs/GowunBatang-Regular.ttf` 与 `build/inputs/STIXTwoMath.ttf` 存在（证明 donor 与 STIX 都是本次源码编译产物、不是上游成品），再用与构建相同的 `is_donor_glyph()` 与 `_donor_scale()` 从源重算（不写死 1,227 与 0.9422），逐个比对成品中采纳码位的 `advance`/`lsb`/`xMin`、断言 `glyf` 指令为 0、U+3000 为 1000，并检查不存在「源采纳、目标非采纳」的 GSUB 映射（STIX 区除 ∂ 外已在采纳阶段被视作非 Gowun）。
 - **STIX 门禁**：U+2200–22FF 覆盖 256/256；∂ 不是 `.stix`、其余 255 个都是 `.stix`；从 ∣ 反解出 `gate_scale` 与 `gate_dy` 后，整区逐字 `bbox` 与 `STIX bbox × gate_scale + gate_dy` 的偏差 ≤ 2；− 与 + 的中心差 ≤ 4；∑ 顶边高于汉字体高；∣ 体高与汉字体高持平（±2）。构建日志必须出现「从源码编译 STIX Two Math（UFO）」与「数学符号：U+2200–22FF 整区换 STIX Two Math 255 个」。
 - **制表符门禁**：128 个齐全、字宽 1000、横笔 y 中心在 em 中心、竖笔 x 中心在半 em，且构建日志必须出现「制表符：从 LXGW WenKai 引入 128 个」。
+- **注音符号门禁**：U+3005 与 U+3105–3129 共 38 个齐全、字形名以 `.chillkai` 结尾、字宽等于 upem；逐字比对成品 bbox 与「ChillKai bbox × `CHILLKAI_ZHUYIN_FIT`」偏差 ≤ 2；参照字常的墨迹高度须仍为 928（±2）。
 - **发版模型**：PR 只构建与跑门禁；`main` push 与手动触发才发版。发版标题 `FulinSemiFang YYYY-MM-DDThh:mm:ssZ`（UTC），tag 为 `fulinsemifang-YYYYMMDDThhmmssZ`，时间戳在流程第一步生成。
 - **发版资产**：只有 `FulinSemiFang-Regular.zip`（内含成品 TTF）。许可原文 staging 到 `dist/licenses/`，STIX Two Math 用 `external/stixfonts/OFL.txt`。
 - **并发**：`cancel-in-progress: false`，避免发版中途被取消。
