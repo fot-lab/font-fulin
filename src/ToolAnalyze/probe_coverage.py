@@ -32,12 +32,20 @@ A–I、Emoji、古文字等全部 338 个区块；编码集按「地区 / 标�
   .venv/Scripts/python.exe src/ToolAnalyze/probe_coverage.py \
       font.ttf --all-sets --sample 8 --sort gaps
 
+  .venv/Scripts/python.exe src/ToolAnalyze/probe_coverage.py \
+      font.ttf --gb --missing tmp/gb-gaps.csv
+
 参数：
   --only PATTERNS   只统计匹配的区块：key、Unicode 区块名、或名称子串，
                     逗号分隔；例如 CJKUnified,Extension-B,Emoji
   --set KEYS        只统计指定编码集（逗号分隔，见 --list）
+  --gb              等价于 --set GB2312,GBK,GB18030，一次给出国标三套覆盖率
   --all-sets        统计全部编码集（含较慢的 GB18030 四字节全量）
   --no-sets         跳过编码集统计
+  --no-blocks       跳过区块表，只看编码集
+  --missing PATH    导出所选编码集的完整缺字清单 CSV（列见 GAP_COLUMNS），
+                    并打印每套的「汉字 / 非汉字」缺口拆分
+  --missing-limit N --missing 每个编码集最多导出 N 行，0 表示全部（默认 0）
   --sample N        每项样例数，默认 4
   --skip-empty      表格里隐藏实有字符数为 0 的区块（CSV 仍写全量）
   --sort MODE       key（按码位）/ gaps（覆盖率升序）/ covered（覆盖数降序）
@@ -69,10 +77,15 @@ from coverage_core import (
     UNSUPPORTED_STANDARDS,
     CoverageReport,
     analyze,
+    encoding_gap,
     resolve_block_patterns,
     resolve_encoding_keys,
     resolve_path,
+    write_gap_csv,
 )
+
+GB_KEYS = ("GB2312", "GBK", "GB18030")
+"""--gb 的展开结果：国标三套（GB 2312 全集在 GBK、GB 18030 内均被包含）。"""
 
 
 # ---------------------------------------------------------------- 文本渲染
@@ -121,7 +134,7 @@ def render_encodings(report: CoverageReport) -> None:
         max((len(item.spec.name) + len(item.spec.key) + 4 for item in report.encodings), default=12) + 1, 56
     )
     print()
-    print(f"{'地区 / 标准':<{name_width}}{'收录':>9}{'覆盖':>8}{'缺字':>8}{'覆盖率':>9}  缺字样例")
+    print(f"{'地区 / 标准':<{name_width}}{'收录':>11}{'覆盖':>9}{'缺字':>11}{'覆盖率':>9}  缺字样例")
     current_group = None
     for item in report.encodings:
         if item.spec.group != current_group:
@@ -129,7 +142,7 @@ def render_encodings(report: CoverageReport) -> None:
             print(f"  [{current_group}]")
         display = _truncate(f"{item.spec.name} ({item.spec.key})", name_width - 3)
         print(
-            f"  {display:<{name_width - 2}}{item.total:>9,}{item.covered:>8,}{item.missing:>8,}"
+            f"  {display:<{name_width - 2}}{item.total:>11,}{item.covered:>9,}{item.missing:>11,}"
             f"{item.coverage:>8.1%}  {', '.join(item.missing_samples)}"
         )
 
@@ -165,13 +178,19 @@ def _build_parser(preset: str) -> argparse.ArgumentParser:
     title = "按 Unicode 区块与编码集统计字体覆盖"
     if preset == "cjk":
         title = "按 CJK 区块与中文编码集统计字体覆盖"
+    elif preset == "gb":
+        title = "统计国标编码覆盖率（GB 2312 / GBK / GB 18030）"
     parser = argparse.ArgumentParser(description=title)
     parser.add_argument("path", nargs="?", type=Path, help="字体源码或成品路径")
     parser.add_argument("--only", help="只统计匹配的区块（key / 区块名 / 子串，逗号分隔）")
     parser.add_argument("--set", dest="sets", help="只统计指定编码集（逗号分隔，见 --list）")
+    parser.add_argument("--gb", action="store_true", help="等价于 --set GB2312,GBK,GB18030（国标三套）")
     parser.add_argument("--all-sets", action="store_true", help="统计全部编码集（含 GB18030 四字节全量）")
     parser.add_argument("--no-sets", action="store_true", help="跳过编码集统计")
+    parser.add_argument("--missing", type=Path, help="导出所选编码集的完整缺字清单 CSV")
+    parser.add_argument("--missing-limit", type=int, default=0, help="每个编码集最多导出多少条缺字，0 为全部")
     parser.add_argument("--all-blocks", action="store_true", help="CJK 预设下改为统计全部区块")
+    parser.add_argument("--no-blocks", action="store_true", help="跳过区块表，只看编码集")
     parser.add_argument("--sample", type=int, default=4, help="每项样例数，默认 4")
     parser.add_argument("--skip-empty", action="store_true", help="表格隐藏实有字符为 0 的区块")
     parser.add_argument("--sort", choices=("key", "gaps", "covered"), default="key", help="区块排序方式")
@@ -183,11 +202,12 @@ def _build_parser(preset: str) -> argparse.ArgumentParser:
 
 def print_list(preset: str) -> None:
     keys = None if preset != "cjk" else set(CJK_BLOCK_KEYS)
-    for block in BLOCKS:
-        if keys is not None and block.key not in keys:
-            continue
-        print(f"{block.key:<26}{block.name:<52}U+{block.start:04X}-U+{block.end:04X}  ({block.span} 码位)")
-    print()
+    if preset != "gb":
+        for block in BLOCKS:
+            if keys is not None and block.key not in keys:
+                continue
+            print(f"{block.key:<26}{block.name:<52}U+{block.start:04X}-U+{block.end:04X}  ({block.span} 码位)")
+        print()
     current_group = None
     for spec in ENCODINGS:
         if preset == "cjk" and spec.key not in CJK_ENCODING_KEYS:
@@ -204,15 +224,37 @@ def print_list(preset: str) -> None:
 
 
 def _resolve_encoding_selection(args, preset: str) -> Optional[List[str]]:
-    if args.no_sets and args.sets:
-        raise SystemExit("--no-sets 与 --set 不能同时使用")
+    if args.no_sets and (args.sets or args.gb):
+        raise SystemExit("--no-sets 与 --set/--gb 不能同时使用")
     if args.no_sets:
         return []
+    if args.gb and args.sets:
+        raise SystemExit("--gb 已指定 GB2312/GBK/GB18030，不能再叠加 --set")
+    if args.gb:
+        return list(GB_KEYS)
     if args.sets:
         return resolve_encoding_keys(args.sets.split(","))
+    if preset == "gb" and not args.all_sets:
+        return list(GB_KEYS)
     if preset == "cjk" and not args.all_sets:
         return [key for key in CJK_ENCODING_KEYS if not ENCODING_BY_KEY[key].expensive]
     return [spec.key for spec in ENCODINGS if args.all_sets or not spec.expensive]
+
+
+def render_gap_summary(report: CoverageReport) -> None:
+    """打印每套编码的缺口拆分：汉字 / 非汉字，以及缺口最集中的区块。"""
+    if not report.encodings:
+        return
+    print()
+    print(f"{'编码集':<34}{'收录':>11}{'缺字':>10}{'汉字':>9}{'非汉字':>10}  缺口最多的区块")
+    for item in report.encodings:
+        gap = encoding_gap(report.codes, item.spec)
+        top = sorted(gap["by_block"].items(), key=lambda kv: -kv[1])[:3]
+        top_text = "、".join(f"{key} {count:,}" for key, count in top) or "—"
+        print(
+            f"{item.spec.name:<34}{gap['total']:>11,}{len(gap['missing']):>10,}"
+            f"{gap['han']:>9,}{gap['non_han']:>10,}  {top_text}"
+        )
 
 
 def run(argv: Optional[List[str]] = None, preset: str = "all") -> int:
@@ -225,20 +267,42 @@ def run(argv: Optional[List[str]] = None, preset: str = "all") -> int:
 
     path = resolve_path(args.path)
     block_keys: Optional[List[str]] = None
-    if args.only:
+    if args.no_blocks and args.only:
+        raise SystemExit("--no-blocks 与 --only 不能同时使用")
+    if args.no_blocks:
+        block_keys = []
+    elif args.only:
         block_keys = resolve_block_patterns(args.only.split(","))
         if not block_keys:
             raise SystemExit(f"--only 未匹配任何区块：{args.only}")
     elif preset == "cjk" and not args.all_blocks:
         block_keys = [b.key for b in BLOCKS if b.key in CJK_BLOCK_KEYS]
+    elif preset == "gb":
+        block_keys = []
 
     encoding_keys = _resolve_encoding_selection(args, preset)
 
-    report = analyze(path, block_keys=block_keys, encoding_keys=encoding_keys, sample=args.sample)
+    report = analyze(
+        path,
+        block_keys=block_keys,
+        encoding_keys=encoding_keys,
+        sample=args.sample,
+        collect_missing=bool(args.missing),
+    )
 
     render_summary(report)
-    render_blocks(report, skip_empty=args.skip_empty, sort=args.sort)
+    if block_keys != []:
+        render_blocks(report, skip_empty=args.skip_empty, sort=args.sort)
     render_encodings(report)
+
+    if args.missing:
+        specs = [item.spec for item in report.encodings]
+        if not specs:
+            raise SystemExit("--missing 需要至少一个编码集，请配合 --set / --gb / --all-sets 使用")
+        summaries = write_gap_csv(args.missing, report.codes, specs, limit=max(0, args.missing_limit))
+        render_gap_summary(report)
+        print(f"\n缺字清单已写入: {args.missing}（{len(specs)} 个编码集，共 "
+              f"{sum(item['missing_count'] for item in summaries):,} 条缺字）")
 
     if args.csv:
         report.write_csv(args.csv)

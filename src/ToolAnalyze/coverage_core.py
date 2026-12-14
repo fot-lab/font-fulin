@@ -822,6 +822,8 @@ class EncodingCoverage:
     covered: int
     samples: List[str] = field(default_factory=list)
     missing_samples: List[str] = field(default_factory=list)
+    # 仅当 build_encodings(collect_missing=True) 时填充，按码位升序保存全部缺字
+    missing_list: List[int] = field(default_factory=list)
 
     @property
     def missing(self) -> int:
@@ -1059,6 +1061,7 @@ def build_encodings(
     code_map: Dict[int, str],
     keys: Optional[Sequence[str]] = None,
     sample: int = 4,
+    collect_missing: bool = False,
 ) -> List[EncodingCoverage]:
     wanted_keys = None if keys is None else set(keys)
     selected = [spec for spec in ENCODINGS if wanted_keys is None or spec.key in wanted_keys]
@@ -1078,8 +1081,110 @@ def build_encodings(
                     item.missing_samples.append(f"U+{cp:04X}")
                     if len(item.missing_samples) >= sample:
                         break
+        if collect_missing:
+            item.missing_list = [cp for cp in charset if cp not in code_map]
         output.append(item)
     return output
+
+
+# ---------------------------------------------------------------- 缺字清单
+
+
+GAP_COLUMNS: Tuple[str, ...] = (
+    "encoding",
+    "group",
+    "name",
+    "total",
+    "missing_total",
+    "codepoint",
+    "char",
+    "han",
+    "block",
+    "block_name",
+)
+"""缺字清单 CSV 的列定义：一行一个缺失码位。"""
+
+
+def char_repr(cp: int) -> str:
+    """缺字清单里可读的字符表示：不可见/空白字符退化成 ``U+XXXX``。"""
+    if cp < 0x20 or 0x7F <= cp <= 0xA0:
+        return f"U+{cp:04X}"
+    try:
+        char = chr(cp)
+    except ValueError:
+        return f"U+{cp:04X}"
+    if char.isspace() or unicodedata.category(char) in ("Cc", "Cf", "Cs", "Co", "Cn"):
+        return f"U+{cp:04X}"
+    return char
+
+
+def encoding_gap(code_map: Dict[int, str], spec: EncodingSpec) -> dict:
+    """返回某个编码集的完整缺口：缺字码位、汉字/非汉字拆分、按区块计数。"""
+    charset = charset_for(spec)
+    missing = [cp for cp in charset if cp not in code_map]
+    han = 0
+    by_block: Dict[str, int] = {}
+    for cp in missing:
+        block = block_of(cp)
+        key = block.key if block is not None else "Outside"
+        by_block[key] = by_block.get(key, 0) + 1
+        if block is not None and block.key in CJK_IDEOGRAPH_KEYS:
+            han += 1
+    return {
+        "spec": spec,
+        "total": len(charset),
+        "missing": missing,
+        "han": han,
+        "non_han": len(missing) - han,
+        "by_block": by_block,
+    }
+
+
+def write_gap_csv(
+    path: Path,
+    code_map: Dict[int, str],
+    specs: Sequence[EncodingSpec],
+    limit: int = 0,
+) -> List[dict]:
+    """把若干编码集的完整缺字清单写成一张 CSV（UTF-8 BOM），返回各集汇总。
+
+    ``limit`` > 0 时每个编码集最多导出这么多个缺字（防止 GB18030 全量百万行）。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    summaries: List[dict] = []
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(GAP_COLUMNS)
+        for spec in specs:
+            gap = encoding_gap(code_map, spec)
+            summaries.append(
+                {
+                    "spec": spec,
+                    "total": gap["total"],
+                    "missing_count": len(gap["missing"]),
+                    "han": gap["han"],
+                    "non_han": gap["non_han"],
+                    "by_block": gap["by_block"],
+                }
+            )
+            wanted = gap["missing"] if limit <= 0 else gap["missing"][:limit]
+            for cp in wanted:
+                block = block_of(cp)
+                writer.writerow(
+                    (
+                        spec.key,
+                        spec.group,
+                        spec.name,
+                        gap["total"],
+                        len(gap["missing"]),
+                        f"U+{cp:04X}",
+                        char_repr(cp),
+                        "是" if block is not None and block.key in CJK_IDEOGRAPH_KEYS else "否",
+                        block.key if block is not None else "Outside",
+                        block.name if block is not None else "区块外",
+                    )
+                )
+    return summaries
 
 
 def analyze(
@@ -1088,13 +1193,14 @@ def analyze(
     block_keys: Optional[Sequence[str]] = None,
     encoding_keys: Optional[Sequence[str]] = None,
     sample: int = 4,
+    collect_missing: bool = False,
 ) -> CoverageReport:
     entries, unmapped, fmt = read_codepoints(path)
     code_map: Dict[int, str] = {}
     for name, code in entries:
         code_map.setdefault(code, name)
     blocks = build_blocks(code_map, block_keys, sample)
-    encodings = build_encodings(code_map, encoding_keys, sample)
+    encodings = build_encodings(code_map, encoding_keys, sample, collect_missing)
     return CoverageReport(path=path, fmt=fmt, entries=entries, unmapped=unmapped, blocks=blocks, encodings=encodings)
 
 
