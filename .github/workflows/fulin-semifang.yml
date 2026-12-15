@@ -177,6 +177,7 @@ jobs:
             --compose-numbers \
             --paren-ideographs \
             --circled-ideographs \
+            --symbol-anchor \
             --chillkai-zhuyin external/Chillkai-release/ChillKai/ChillKai.ttf \
             --stix-math external/stixfonts/source/STIXTwoMath.ufo \
             --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
@@ -968,6 +969,76 @@ jobs:
               f"带圈汉字数字门禁通过：{len(ci.HANZI_NUMBERS)} 个码位由 ① 的圆环与 一–十 "
               f"拼出，字宽 {template_advance}，内圆半径 {round(radius)}、圆心 "
               f"({round(centre_x)}, {round(centre_y)})，汉字全部落在圆内"
+          )
+          font.close()
+          PY
+
+      - name: Verify symbol anchor lifts the symbol family onto the Han body centre
+        shell: bash
+        run: |
+          python - <<'PY'
+          import logging
+          import sys
+
+          sys.path.insert(0, "src/FulinSemiFang")
+          import symbol_anchor as sa
+          from fontTools.pens.boundsPen import BoundsPen
+          from fontTools.ttLib import TTFont
+
+          font = TTFont("dist/FulinSemiFang-Regular.ttf")
+          cmap, glyph_set = font.getBestCmap(), font.getGlyphSet()
+          hmtx = font["hmtx"]
+          logger = logging.getLogger("symbol-anchor-gate")
+
+          def ink(name):
+              pen = BoundsPen(glyph_set)
+              glyph_set[name].draw(pen)
+              return pen.bounds
+
+          codepoints = [
+              cp for lo, hi in sa.SYMBOL_RANGES for cp in range(lo, hi + 1)
+          ]
+          missing = [cp for cp in codepoints if cp not in cmap]
+          if missing:
+              raise SystemExit(
+                  f"缺 {len(missing)} 个符号码位："
+                  + " ".join(f"U+{cp:04X}" for cp in missing[:6])
+              )
+
+          reference = cmap[sa.REFERENCE]
+          reference_box = ink(reference)
+          reference_centre = (reference_box[1] + reference_box[3]) / 2
+          han_centre = sa.han_centre_y(cmap, glyph_set, logger)
+          if abs(reference_centre - han_centre) > 1:
+              raise SystemExit(
+                  f"① 的墨迹中心 {reference_centre:.1f} 未落在汉字正身中线 "
+                  f"{han_centre:.1f}，符号组没有整组抬到位"
+              )
+
+          reference_advance = hmtx[reference][0]
+          bad = []
+          for lo, hi in sa.ADVANCE_RANGES:
+              for codepoint in range(lo, hi + 1):
+                  name = cmap[codepoint]
+                  advance = hmtx[name][0]
+                  if advance != reference_advance:
+                      bad.append(
+                          f"U+{codepoint:04X} 字宽 {advance} ≠ ① 的 {reference_advance}"
+                      )
+                      continue
+                  box = ink(name)
+                  if any(abs(a - b) > 2 for a, b in zip(box, reference_box)):
+                      bad.append(
+                          f"U+{codepoint:04X} 墨迹框 {tuple(round(v) for v in box)} 与 ① 的 "
+                          f"{tuple(round(v) for v in reference_box)} 不符"
+                      )
+          if bad:
+              raise SystemExit(f"带点带圈数字门禁失败：{bad[:4]}")
+
+          print(
+              f"符号定高门禁通过：{len(codepoints)} 个码位共用同一个 dy，① 的墨迹中心 "
+              f"{reference_centre:.1f} 与汉字正身中线 {han_centre:.1f} 齐平，"
+              f"advance {reference_advance}"
           )
           font.close()
           PY
