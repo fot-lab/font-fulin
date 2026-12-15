@@ -28,7 +28,7 @@ on:
 
 concurrency:
   group: fulin-scriptkai-${{ github.ref }}
-  # 发版流程不取消：中途取消会留下没有 Release 的构建，宁可排队
+  # 每次运行对应一个完整 Release，并发时排队依次执行
   cancel-in-progress: false
 
 jobs:
@@ -61,7 +61,7 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      # ScriptKai 只做 TTF 抽取 + 合并，不需要 fontmake/skia-pathops
+      # ScriptKai 走 FontCompiler 的抽取 + 合并链路，构建环境准备 fontTools 即可
       - uses: ./.github/actions/setup-font-build
         with:
           install-glyph-compile: false
@@ -72,7 +72,7 @@ jobs:
           git submodule update --init --depth 1 -- external/Cooper external/Chillkai
           test -f external/Cooper/fonts/ttf/Cooper-Regular.ttf
           test -f external/Chillkai/LICENSE
-          # ChillKai 2.000 发布版 TTF 已随仓库提交，不再重复下载/解压
+          # ChillKai 2.000 发布版 TTF 随仓库提交，构建直接读取这一份
           test -f external/Chillkai-release/ChillKai/ChillKai.ttf
 
       - name: Determine font version
@@ -92,30 +92,27 @@ jobs:
             --batch-size 500 \
             --version "${{ steps.version.outputs.value }}"
 
-      - name: Stage license files
-        shell: bash
-        run: |
-          mkdir -p dist/licenses
-          cp src/FulinSemiFang/OFL.txt dist/licenses/font-fulin-OFL.txt
-          cp external/Cooper/OFL.txt dist/licenses/Cooper-OFL.txt
-          cp external/Chillkai/LICENSE dist/licenses/ChillKai-LICENSE.txt
-
-      # 发版资产只保留编译成品 Regular TTF 的 zip，不打包 licenses 等
-      - name: Pack release asset
+      # 发版资产：zip 内含字体、README 与 OFL 原文，asset 同步放一份许可原文
+      - name: Pack release assets
         shell: bash
         run: |
           mkdir -p release-assets
+          cp src/FulinScriptKai/README.md release-assets/README.md
+          cp src/FulinSemiFang/OFL.txt release-assets/SIL_OpenFontLicense_1.1.TXT
+          cp src/FulinSemiFang/OFL.txt release-assets/LICENSE.TXT
+
           python - <<'PY'
           import zipfile
           from pathlib import Path
 
-          source = Path("dist/FulinScriptKai-Regular.ttf")
           target = Path("release-assets/FulinScriptKai-Regular.zip")
           with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-              archive.write(source, arcname=source.name)
+              archive.write("dist/FulinScriptKai-Regular.ttf", arcname="FulinScriptKai-Regular.ttf")
+              archive.write("release-assets/README.md", arcname="README.md")
+              archive.write("release-assets/LICENSE.TXT", arcname="LICENSE.TXT")
           with zipfile.ZipFile(target) as archive:
               for info in archive.infolist():
-                  print(f"{info.filename}: {info.file_size} bytes")
+                  print(f"  zip/{info.filename}: {info.file_size} bytes")
           PY
 
       - uses: actions/upload-artifact@v4
@@ -150,9 +147,13 @@ jobs:
 
           - 字体版本：$VERSION
           - 构建提交：$GITHUB_SHA
-          - 附件：FulinScriptKai-Regular.zip（仅含编译成品 FulinScriptKai-Regular.ttf）
+          - 附件：
+            - FulinScriptKai-Regular.zip（内含 FulinScriptKai-Regular.ttf、README.md 与 LICENSE.TXT）
+            - SIL_OpenFontLicense_1.1.TXT（SIL Open Font License 1.1 原文）
 
-          中文来自 ChillKai 2.000 发布版，西文来自 Cooper。授权见各上游许可文件。
+          中文来自 ChillKai 2.000 发布版（Copyright 2023 The ChillKai Project Authors），
+          西文来自 Cooper（Copyright 2024 The Cooper* Project Authors）。两套上游均以
+          SIL Open Font License 1.1 授权，本字体同样按 OFL 1.1 发布。
           EOF
 
       - name: Create GitHub Release
@@ -163,8 +164,10 @@ jobs:
           STAMP: ${{ needs.build.outputs.stamp }}
         run: |
           set -euo pipefail
-          # 发版 job 不 checkout，gh 无法从工作区推断仓库，必须显式 --repo
-          gh release create "$TAG" artifact/release-assets/FulinScriptKai-Regular.zip \
+          # 发版 job 运行在独立工作区，gh 据此推断仓库会失败，需显式 --repo
+          gh release create "$TAG" \
+            artifact/release-assets/FulinScriptKai-Regular.zip \
+            artifact/release-assets/SIL_OpenFontLicense_1.1.TXT \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "FulinScriptKai $STAMP" \
