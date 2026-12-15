@@ -42,17 +42,23 @@
 	path = external/plex
 	url = ../../IBM/plex
 	shallow = true
-	sparseCheckout = true
-	sparseCheckoutCone = false
 [submodule "external/stixfonts"]
 	path = external/stixfonts
 	url = ../../stipub/stixfonts
 	shallow = true
-	sparseCheckout = true
-	sparseCheckoutCone = false
 [submodule "external/libertinus"]
 	path = external/libertinus
 	url = ../../alerque/libertinus
 	shallow = true
-	sparseCheckout = true
-	sparseCheckoutCone = false
+[submodule "external/icu"]
+	path = external/icu
+	url = ../../unicode-org/icu
+	shallow = true
+[submodule "external/icu-data"]
+	path = external/icu-data
+	url = ../../unicode-org/icu-data
+	shallow = true
+[submodule "external/google-fonts"]
+	path = external/google-fonts
+	url = ../../google/fonts
+	shallow = true
