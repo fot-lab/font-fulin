@@ -1675,12 +1675,13 @@ def _finalize_merged(
         if circled_ideographs:
             # ㊀–㊉：圆圈取自 ①，汉字取 一–十，按内圆直径定标后居中放入。
             compose_circled_ideographs(font, logger)
-        if symbol_anchor:
-            # 第三套 dy：箭头、方块图形与带圈数字整族按 ① 的墨迹中心统一高度。
-            apply_symbol_anchor(font, logger)
         if chillkai_source is not None:
             # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字。
             apply_chillkai_digits(font, chillkai_source, logger)
+        if symbol_anchor:
+            # 第三套 dy：箭头、方块图形与带圈数字整族（含刚引入的 ⓵–⓾）整组同移，
+            # 必须排在 ChillKai 补字之后，否则那十个字形还没进来。
+            apply_symbol_anchor(font, logger)
         if zhuyin_source is not None:
             # 注音符号与 々：zhuque 与 Gowun 都没有，按大写字母高度从 ChillKai 引入。
             apply_chillkai_zhuyin(font, zhuyin_source, logger, CHILLKAI_ZHUYIN_FIT)
