@@ -668,6 +668,7 @@ jobs:
           sys.path.insert(0, "src/FulinSemiFang")
           import composed_numbers as cn
           import stix_enclosed as se
+          import symbol_anchor as sa
           from fontTools.misc.transform import Transform
           from fontTools.pens.boundsPen import BoundsPen
           from fontTools.pens.transformPen import TransformPen
@@ -816,7 +817,8 @@ jobs:
                   f"字宽全角 {upem}，墨迹居中"
               )
 
-          # 带圈数字 ⓵–⓾ 始终来自 ChillKai：1 em 整格、墨迹居中。
+          # 带圈数字 ⓵–⓾ 始终来自 ChillKai，字宽与高度随 ① 统一。
+          reference_advance = font["hmtx"][cmap[sa.REFERENCE]][0]
           for cp in range(0x24F5, 0x24FF):
               if cp not in cmap:
                   raise SystemExit(f"带圈数字缺 U+{cp:04X}")
@@ -824,8 +826,10 @@ jobs:
               if not name.endswith(".chillkai"):
                   raise SystemExit(f"U+{cp:04X} 指向 {name}，带圈数字应来自 ChillKai")
               advance = font["hmtx"][name][0]
-              if advance != upem:
-                  raise SystemExit(f"U+{cp:04X} 字宽 {advance} ≠ 全角 {upem}")
+              if advance != reference_advance:
+                  raise SystemExit(
+                      f"U+{cp:04X} 字宽 {advance} ≠ ① 的 {reference_advance}"
+                  )
               box = ink(merged_set, name)
               if abs((box[0] + box[2]) / 2 - advance / 2) > 2:
                   raise SystemExit(f"U+{cp:04X} 带圈数字没居中")
