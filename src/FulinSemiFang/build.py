@@ -26,7 +26,11 @@ puts the comma bottom on the semicolon bottom. The raw glyph-space translation i
 ``COMMA_CODEPOINTS``, the ideographic marks in ``HAN_ANCHOR_RANGES`` and
 everything else each take their own anchor; letters, digits, Western punctuation
 and symbols ride the Latin anchor (width follows ``advance × scale``, no
-per-glyph correction).
+per-glyph correction). ``--symbol-anchor`` adds a third vertical set on top of
+those four anchors: one shared dy, derived as「汉字正身中线 − ① 的墨迹中心」,
+lifts arrows, geometric shapes and the whole enclosed-number family
+(``symbol_anchor.SYMBOL_RANGES``) by the same amount, and the ⓵–⓾ imported from
+ChillKai also take ①'s advance.
 
 Only Regular is produced: the upstream Zhuque Fangsong has a single Regular
 master and no bold (or italic) source, so a "Bold" file could only be the
@@ -75,6 +79,7 @@ from stix_enclosed import (  # noqa: E402
     ENCLOSED_NUMBERS,
     apply_stix_enclosed_numbers,
 )
+from symbol_anchor import SYMBOL_RANGES, apply_symbol_anchor  # noqa: E402
 from tone_marks import GOWUN_ACCENTS, align_spacing_advances  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1624,6 +1629,7 @@ def _finalize_merged(
     compose_numbers: bool = False,
     paren_ideographs: bool = False,
     circled_ideographs: bool = False,
+    symbol_anchor: bool = False,
     zhuyin_source: Path | None = None,
     stix_source: Path | None = None,
     stix_enclosed_source: Path | None = None,
@@ -1669,6 +1675,9 @@ def _finalize_merged(
         if circled_ideographs:
             # ㊀–㊉：圆圈取自 ①，汉字取 一–十，按内圆直径定标后居中放入。
             compose_circled_ideographs(font, logger)
+        if symbol_anchor:
+            # 第三套 dy：箭头、方块图形与带圈数字整族按 ① 的墨迹中心统一高度。
+            apply_symbol_anchor(font, logger)
         if chillkai_source is not None:
             # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字。
             apply_chillkai_digits(font, chillkai_source, logger)
@@ -1868,6 +1877,18 @@ def build_parser() -> argparse.ArgumentParser:
             "㊀–㊉（U+3280–3289）用 ① 的圆圈与成品自己的 一–十 拼出（默认关闭）："
             "圆环原样搬用、位置不动；统一放大比取「内圆直径 × 0.92 ÷ 一–十 里墨迹"
             "对角最长者的对角线」，再按墨迹中心放进圆圈，整字 advance 与 ① 相同"
+        ),
+    )
+    parser.add_argument(
+        "--symbol-anchor",
+        dest="symbol_anchor",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "第三套 dy（默认关闭）：箭头 ←→↑↓、方块图形 ■□▲▼◆◇ 与带圈数字整族"
+            "（①–⑳、⓪、⑴–⒇、❶–❿、⓵–⓾、㈠–㊉）整组平移同一个 dy，"
+            "该 dy 由「汉字正身中线 − ① 的墨迹中心」推出；⓵–⓾ 的 advance 同时"
+            "统一到 ① 的 advance"
         ),
     )
     parser.add_argument(
@@ -2157,6 +2178,7 @@ def main(argv: list[str] | None = None) -> int:
             compose_numbers=args.compose_numbers,
             paren_ideographs=args.paren_ideographs,
             circled_ideographs=args.circled_ideographs,
+            symbol_anchor=args.symbol_anchor,
             zhuyin_source=zhuyin_ttf,
             stix_source=stix_ttf,
             stix_enclosed_source=stix_enclosed_ttf,
