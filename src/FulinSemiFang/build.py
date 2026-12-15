@@ -64,6 +64,7 @@ from chillkai_zhuyin import (  # noqa: E402
     ZHUYIN_RANGES,
     apply_chillkai_zhuyin,
 )
+from circled_ideographs import compose_circled_ideographs  # noqa: E402
 from composed_numbers import compose_number_punctuation  # noqa: E402
 from latin_marks import LATIN_RANGES, rebase_latin_composites  # noqa: E402
 from own_script_flatten import FREEZE_RANGES, freeze_own_script_composites  # noqa: E402
@@ -1622,6 +1623,7 @@ def _finalize_merged(
     chillkai_source: Path | None = None,
     compose_numbers: bool = False,
     paren_ideographs: bool = False,
+    circled_ideographs: bool = False,
     zhuyin_source: Path | None = None,
     stix_source: Path | None = None,
     stix_enclosed_source: Path | None = None,
@@ -1664,6 +1666,9 @@ def _finalize_merged(
         if paren_ideographs:
             # ㈠–㈩：括号取自 ⑴，汉字取 一–十，按括号内最高数字定标后居中放入。
             compose_parenthesized_ideographs(font, logger)
+        if circled_ideographs:
+            # ㊀–㊉：圆圈取自 ①，汉字取 一–十，按内圆直径定标后居中放入。
+            compose_circled_ideographs(font, logger)
         if chillkai_source is not None:
             # 第三来源：只补 zhuque / Gowun 都缺的带圈带点数字。
             apply_chillkai_digits(font, chillkai_source, logger)
@@ -1852,6 +1857,17 @@ def build_parser() -> argparse.ArgumentParser:
             "括号原样搬用、位置不动；统一放大比取「⑴–⒇ 括号内最高数字的墨迹高 ÷ "
             "一–十 里最高者的墨迹高」，再按墨迹中心放进括号内侧空间，整字 advance "
             "与 ⑴ 相同"
+        ),
+    )
+    parser.add_argument(
+        "--circled-ideographs",
+        dest="circled_ideographs",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "㊀–㊉（U+3280–3289）用 ① 的圆圈与成品自己的 一–十 拼出（默认关闭）："
+            "圆环原样搬用、位置不动；统一放大比取「内圆直径 × 0.92 ÷ 一–十 里墨迹"
+            "对角最长者的对角线」，再按墨迹中心放进圆圈，整字 advance 与 ① 相同"
         ),
     )
     parser.add_argument(
@@ -2140,6 +2156,7 @@ def main(argv: list[str] | None = None) -> int:
             chillkai_source=chillkai_ttf,
             compose_numbers=args.compose_numbers,
             paren_ideographs=args.paren_ideographs,
+            circled_ideographs=args.circled_ideographs,
             zhuyin_source=zhuyin_ttf,
             stix_source=stix_ttf,
             stix_enclosed_source=stix_enclosed_ttf,

@@ -176,6 +176,7 @@ jobs:
             --chillkai-digits external/Chillkai-release/ChillKai/ChillKai.ttf \
             --compose-numbers \
             --paren-ideographs \
+            --circled-ideographs \
             --chillkai-zhuyin external/Chillkai-release/ChillKai/ChillKai.ttf \
             --stix-math external/stixfonts/source/STIXTwoMath.ufo \
             --lxgw-symtab external/LxgwWenKai/fonts/TTF/LXGWWenKai-Regular.ttf \
@@ -887,6 +888,86 @@ jobs:
               f"带括号汉字数字门禁通过：{len(pi.HANZI_NUMBERS)} 个码位由 ⑴ 的括号与 "
               f"一–十 拼出，字宽 {template_advance}，墨迹框与 ⑴ 一致 "
               f"{tuple(round(v) for v in template_ink)}"
+          )
+          font.close()
+          PY
+
+      - name: Verify circled ideographs ㊀–㊉ reuse the ① ring and stay inside it
+        shell: bash
+        run: |
+          python - <<'PY'
+          import math
+          import sys
+
+          sys.path.insert(0, "src/FulinSemiFang")
+          import circled_ideographs as ci
+          import parenthesized_ideographs as pi
+          from fontTools.pens.boundsPen import BoundsPen
+          from fontTools.pens.recordingPen import RecordingPen
+          from fontTools.ttLib import TTFont
+
+          font = TTFont("dist/FulinSemiFang-Regular.ttf")
+          cmap, glyph_set = font.getBestCmap(), font.getGlyphSet()
+          hmtx = font["hmtx"]
+
+          def ink(name):
+              pen = BoundsPen(glyph_set)
+              glyph_set[name].draw(pen)
+              return pen.bounds
+
+          def contours(name):
+              pen = RecordingPen()
+              glyph_set[name].draw(pen)
+              return sum(1 for op, _ in pen.value if op == "closePath")
+
+          template = cmap.get(ci.TEMPLATE)
+          if template is None:
+              raise SystemExit(f"缺圆圈参照字形 U+{ci.TEMPLATE:04X}（①）")
+          template_advance = hmtx[template][0]
+          template_ink = ink(template)
+          rings = ci._ring_paths(font, glyph_set, template, template_advance)
+          centre_x, centre_y, radius = ci._ring_geometry(rings)
+
+          escaped = []
+          for codepoint, hanzi in ci.HANZI_NUMBERS:
+              if codepoint not in cmap:
+                  raise SystemExit(f"U+{codepoint:04X} 缺失")
+              name = cmap[codepoint]
+              if not name.endswith(ci.NAME_SUFFIX):
+                  raise SystemExit(f"U+{codepoint:04X} 指向 {name}，不是拼装字形")
+              if hmtx[name][0] != template_advance:
+                  raise SystemExit(
+                      f"U+{codepoint:04X} 字宽 {hmtx[name][0]} ≠ ① 的 {template_advance}"
+                  )
+              box = ink(name)
+              if any(abs(a - b) > 2 for a, b in zip(box, template_ink)):
+                  raise SystemExit(
+                      f"U+{codepoint:04X} 的墨迹框 {tuple(round(v) for v in box)} 与 ① 的 "
+                      f"{tuple(round(v) for v in template_ink)} 不符"
+                  )
+              if contours(name) < 3:
+                  raise SystemExit(
+                      f"U+{codepoint:04X} 只有 {contours(name)} 条轮廓，圆环之外没有汉字"
+                  )
+              parts = pi._subpaths(glyph_set, name)
+              hanzi = [b for _, b in parts if b[2] - b[0] < template_advance * ci.RING_MIN_WIDTH]
+              if not hanzi:
+                  raise SystemExit(f"U+{codepoint:04X} 圆环里没有汉字轮廓")
+              far = max(
+                  math.hypot(x - centre_x, y - centre_y)
+                  for b in hanzi
+                  for x in (b[0], b[2])
+                  for y in (b[1], b[3])
+              )
+              if far > radius:
+                  escaped.append(f"U+{codepoint:04X} 最远角 {round(far)} > {round(radius)}")
+
+          if escaped:
+              raise SystemExit(f"{len(escaped)} 个带圈汉字数字越出内圆：{escaped[:4]}")
+          print(
+              f"带圈汉字数字门禁通过：{len(ci.HANZI_NUMBERS)} 个码位由 ① 的圆环与 一–十 "
+              f"拼出，字宽 {template_advance}，内圆半径 {round(radius)}、圆心 "
+              f"({round(centre_x)}, {round(centre_y)})，汉字全部落在圆内"
           )
           font.close()
           PY

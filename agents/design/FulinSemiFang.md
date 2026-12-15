@@ -381,6 +381,26 @@ GB 2312 覆盖率与来源无关：⒈–⒛ 的三种来源下，算上 Ⅺ Ⅻ
 - **位置**：`_finalize_merged` 里紧跟 `compose_number_punctuation()`，此时 ⑴ 与 一–十 都已在成品内。
 - 实测（本地在成品上单独跑）：10 个字形 advance 全 1036，整字墨迹 `52, −139, 985, 681` 与 ⑴ 完全一致；GB 2312 覆盖 7,445 / 7,445。
 
+## 带圈汉字数字 ㊀–㊉（`circled_ideographs.py`，`--circled-ideographs`）
+
+㊀ ㊁ … ㊉（U+3280–3289）与 ㈠–㈩ 是同一件事的圆圈版：外壳换成圆环，里面放同一个汉字。zhuque、Gowun、ChillKai 都没有，同样按「搬外壳 + 换内容」拼：
+
+| 项 | 做法 | 实测值 |
+|---|---|---|
+| 圆环 | 从 ①（U+2460）取横向占位 ≥ 70% 整字宽的两条轮廓，即内外两圆，原样搬入 | 外 `57…980 × −191…732`、内 `93…943 × −154…696` |
+| 数字 | ① 里的阿拉伯数字不取 | ① 共 3 条轮廓，只留两条圆环 |
+| 标尺 | 内圆即可用空间 | 半径 425、圆心 `(518, 271)` |
+| 汉字 | 一–十里墨迹对角最长的一个 | 十，`887 × 917`，对角 1276 |
+| 比例 | 2 × 425 × 0.92 ÷ 1276 | `0.612950`，十个字共用一套 |
+| 落位 | 汉字墨迹中心对到圆心 | `(518, 271)` |
+| 字宽 | 沿用 ① 的 advance | 1036 |
+
+- 用对角线而不是单纯的高度：圆圈里能放多大由「墨迹框四角是否出圈」决定，按对角定标，十个字都落在圆内且留同样的 8% 余量；`CIRCLE_FIT = 0.92`。
+- 圆环一致性在拼装前先核对一遍：①–⑩ 的内外圆 bbox 必须逐字相同，有一处不同就报错，避免拿错字形。
+- 字形命名 `uni<CP>.ideocircle`，`lsb = xMin`，cmap 走 format 4 / 12 双写。
+- **位置**：`_finalize_merged` 里紧跟 `compose_parenthesized_ideographs()`，此时 ① 与 一–十 都已在成品内。
+- 实测（本地在成品上单独跑）：10 个字形 advance 全 1036，整字墨迹 `57, −191, 980, 732` 与 ① 完全一致，汉字墨迹四角到圆心最远 392 ≤ 425；GBK 覆盖不受影响（㊀–㊉ 不在 GBK 内）。
+
 ## 第四来源：STIX Two Math（数学运算符区 U+2200–22FF，默认开启）
 
 数学运算符整区改由 STIX Two Math 提供：源为 `external/stixfonts/source/STIXTwoMath.ufo`（upem 1000、6,760 字形、本区 256 个码位全覆盖），构建时经 `FontCompiler.compile_ufo_to_ttf()` 编成 `build/work/FulinSemiFang/inputs/STIXTwoMath.ttf`，mtime 缓存（UFO 目录、`fontinfo.plist`、`glyphs/` 任一更新即重编）。
@@ -504,6 +524,7 @@ zhuque 上游只有 Regular、不提供斜体，FulinSemiFang 作为以 zhuque �
 - **序号门禁**：U+2488–249B 共 20 个齐全，且只允许一个来源（`.composed` / `.chillkai` / `.stixenum` 三选一，混用即报错）。`.composed` 分支按码位复算部件序列，核对字宽 == 部件 advance 之和、墨迹左右边界 == 首尾部件位置（±2），并在同一步里校验 🄀–🄊（U+1F100–1F10A）11 个码位同样由拼装提供、度量一致；`.chillkai` 分支核对字宽 == 全角、墨迹居中于整格；`.stixenum` 分支核对字宽 == `round(源 advance × ENCLOSED_FIT.scale)`、成品 bbox 与「STIX bbox × ENCLOSED_FIT」偏差 ≤ 2、成品数字 1 的墨迹高等于定标记录的 660（±2）。
 - **带圈数字门禁**：⓵–⓾（U+24F5–24FE）10 个齐全、字形名以 `.chillkai` 结尾、字宽 == 全角、墨迹居中（±2）。
 - **带括号汉字数字门禁**：㈠–㈩（U+3220–3229）10 个齐全、字形名以 `.ideoparen` 结尾、字宽等于 ⑴ 的 1036、整字墨迹框与 ⑴ 一致（±2）、每个字形轮廓数不少于 3（两条括号 + 汉字本身）。
+- **带圈汉字数字门禁**：㊀–㊉（U+3280–3289）10 个齐全、字形名以 `.ideocircle` 结尾、字宽等于 ① 的 1036、整字墨迹框与 ① 一致（±2）、每个字形轮廓数不少于 3，并逐字复算汉字墨迹四角到圆心的距离，全部 ≤ 内圆半径。
 - **发版模型**：PR 只构建与跑门禁；`main` push 与手动触发才发版。发版标题 `FulinSemiFang YYYY-MM-DDThh:mm:ssZ`（UTC），tag 为 `fulinsemifang-YYYYMMDDThhmmssZ`，时间戳在流程第一步生成。
 - **发版资产**：只有 `FulinSemiFang-Regular.zip`（内含成品 TTF）。许可原文 staging 到 `dist/licenses/`，STIX Two Math 用 `external/stixfonts/OFL.txt`。
 - **并发**：`cancel-in-progress: false`，避免发版中途被取消。
