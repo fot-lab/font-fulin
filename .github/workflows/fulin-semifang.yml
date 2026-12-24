@@ -222,7 +222,8 @@ jobs:
           if-no-files-found: warn
 
       # 采纳门禁：Gowun 的每一个非韩文字形（西文、数字、西文标点、全角标点）
-      # 都必须已在成品里，且轮廓按韩文那套换算（scale、dy、字宽 × scale）重绘，
+      # 都必须已在成品里，且轮廓按韩文那套换算（scale、dy、字宽 × scale）重绘；
+      # 0–9 另按最宽的那个统一字宽，墨迹相对字宽的偏移沿用供体自己那一份。
       # 同时不许有 GSUB 规则把已采纳的字形换回基底（Alegreya）的设计。
       # 缩放从源字体重算，Gowun 或 zhuque 上游更新后门禁仍然成立。
       - name: Verify Latin, digits and symbols come from Gowun
@@ -379,6 +380,17 @@ jobs:
 
           names = set()
           base_cmap = base.getBestCmap()
+          # 数字统一取最宽的那个作为公共字宽：门禁按同一算式重算公共字宽。
+          digit_uniform = round(
+              max(
+                  donor["hmtx"][donor_cmap[cp]][0]
+                  for cp in sf.DIGIT_CODEPOINTS
+                  if cp in donor_cmap
+              )
+              * scale
+          )
+          donor_set = donor.getGlyphSet()
+
           for cp in adopted:
               name = cmap[cp]
               names.add(name)
@@ -388,10 +400,27 @@ jobs:
               if cp in sf.GOWUN_ACCENTS:
                   box = outline(merged_set, name)
                   expected = tm.accent_advance_for(round(box[2] - box[0]))
+              elif cp in sf.DIGIT_CODEPOINTS:
+                  expected = digit_uniform
               else:
                   expected = round(donor["hmtx"][donor_cmap[cp]][0] * scale)
               if advance != expected:
                   raise SystemExit(f"U+{cp:04X} 字宽 {advance} ≠ 期望 {expected}")
+              if cp in sf.DIGIT_CODEPOINTS:
+                  # 统一字宽只按两端 advance 之差平移一半，墨迹相对字宽的偏移沿用
+                  # 供体的那一份（× scale）。
+                  merged_box = outline(merged_set, name)
+                  donor_box = outline(donor_set, donor_cmap[cp])
+                  merged_offset = (merged_box[0] + merged_box[2]) / 2 - advance / 2
+                  donor_offset = (
+                      (donor_box[0] + donor_box[2]) / 2
+                      - donor["hmtx"][donor_cmap[cp]][0] / 2
+                  ) * scale
+                  if abs(merged_offset - donor_offset) > 2:
+                      raise SystemExit(
+                          f"U+{cp:04X} 墨迹相对字宽偏 {merged_offset:.1f}，"
+                          f"应为供体换算的 {donor_offset:.1f}（±2）"
+                      )
               glyph = glyf[name]
               if glyph.numberOfContours == 0 and not glyph.isComposite():
                   # 空白类字形（space、U+2002–U+200A 等）没有 bbox，lsb 必须为 0
@@ -478,7 +507,8 @@ jobs:
               handle.close()
           print(
               f"采纳门禁通过：{len(adopted)} 个 Gowun 非韩文字形，"
-              f"字宽 = Gowun × {scale:.4f}；지 底=汉字底（{ji_min:.0f}），"
+              f"字宽 = Gowun × {scale:.4f}，数字统一 {digit_uniform}；"
+              f"지 底=汉字底（{ji_min:.0f}），"
               f"逗号底=分号底（{comma_min:.0f}），韩文底中位 {ko_min:.0f}，"
               f"拉丁基线={landing:.0f}（zhuque {params.offset_latin:.0f}），无跨设计替换"
           )
@@ -1121,7 +1151,8 @@ jobs:
           中文与日文假名来自 zhuque（朱雀仿宋，由 Glyphs 源码编译）；西文字母、数字、
           西文标点、全角标点与符号，以及韩文，均来自 Gowun-Batang Regular（由仓库内
           GowunBatang.zip 中的 Glyphs 源码编译 Regular 实例），字宽取 Gowun 宽度再乘
-          韩文那套统一换算系数。数学运算符区 U+2200–22FF 整区来自 STIX Two Math
+          韩文那套统一换算系数；0–9 取十个数字里最宽的一个作为公共字宽，窄的那个按
+          两端字宽之差平移一半。数学运算符区 U+2200–22FF 整区来自 STIX Two Math
           （Copyright 2001-2021 The STIX Fonts Project Authors），由仓库内
           source/STIXTwoMath.ufo 编译，∂ U+2202 保留 Gowun 的设计。制表符
           U+2500–257F 来自 LXGW WenKai（霞鹜文楷，Copyright 2021-2026 LXGW；基于

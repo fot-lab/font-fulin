@@ -26,7 +26,10 @@ puts the comma bottom on the semicolon bottom. The raw glyph-space translation i
 ``COMMA_CODEPOINTS``, the ideographic marks in ``HAN_ANCHOR_RANGES`` and
 everything else each take their own anchor; letters, digits, Western punctuation
 and symbols ride the Latin anchor (width follows ``advance × scale``, no
-per-glyph correction). ``--symbol-anchor`` adds a third vertical set on top of
+per-glyph correction). The digits then take one common advance, the widest of
+the ten scaled by ``scale``, with the narrower one shifted half the difference
+so the figures sit level at one width and keep their own side bearings.
+``--symbol-anchor`` adds a third vertical set on top of
 those four anchors: one shared dy, derived as「汉字正身中线 − ① 的墨迹中心」,
 lifts arrows, geometric shapes and the whole enclosed-number family
 (``symbol_anchor.SYMBOL_RANGES``) by the same amount, and the ⓵–⓾ imported from
@@ -218,6 +221,8 @@ HANGUL_BODY_RATIO = 0.99
 HANGUL_ANCHOR_CODEPOINT = 0xC9C0
 # 逗号锚点：半角与全角逗号按同一位移落到分号的底边高度。
 COMMA_CODEPOINTS = (0x002C, 0xFF0C)
+# 阿拉伯数字 0–9：字宽统一到最宽的一个，窄的那个按两端 advance 之差右移一半。
+DIGIT_CODEPOINTS = tuple(range(0x0030, 0x003A))
 SEMICOLON_CODEPOINTS = (0x003B, 0xFF1B)
 # 全角空格必须恒为 1 em，否则全角缩进与两端对齐会错位，故不随西文一起换成 Gowun。
 IDEOGRAPHIC_SPACE = 0x3000
@@ -893,6 +898,56 @@ def _clone_glyph_for_codepoint(
     return unique
 
 
+def unify_digit_advances(
+    font: TTFont,
+    donor: TTFont,
+    donor_cmap: dict[int, str],
+    scale: float,
+    logger: logging.Logger,
+) -> None:
+    """Give the adopted digits one common advance, each keeping its own ink offset.
+
+    Gowun draws ``one`` narrower (450 against 540), so ``advance × scale`` alone
+    would leave that glyph at 424 while the other nine sit at 509 -- a set whose
+    figure widths vary, while FulinSemiFang wants level figures. Every digit
+    takes the widest digit's advance, ``round(max advance × scale)``, and a
+    digit whose own advance is narrower moves right by half the difference,
+    ``(unified - advance) / 2``. The shift is derived from the two advances, so
+    the original side bearings keep their asymmetry.
+    """
+    merged_cmap = font.getBestCmap()
+    digit_advances: dict[int, int] = {}
+    for cp in DIGIT_CODEPOINTS:
+        donor_name = donor_cmap.get(cp)
+        if donor_name is None or cp not in merged_cmap:
+            continue
+        digit_advances[cp] = donor["hmtx"][donor_name][0]
+    if len(digit_advances) < 2:
+        logger.info("阿拉伯数字：供体带 %d 个，跳过字宽统一", len(digit_advances))
+        return
+
+    uniform = round(max(digit_advances.values()) * scale)
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    moved: list[str] = []
+    for cp, advance in digit_advances.items():
+        name = merged_cmap[cp]
+        current, _lsb = hmtx.metrics[name]
+        glyph = glyf[name]
+        if current != uniform:
+            dx = (uniform - current) / 2
+            if glyph.numberOfContours == 0:
+                raise ValueError(f"{name} 是空字形，字宽统一需要轮廓")
+            glyph.coordinates.translate((dx, 0))
+            glyph.coordinates.toInt()
+            moved.append(f"{name}{dx:+.1f}")
+        glyph.recalcBounds(glyf)
+        hmtx.metrics[name] = (uniform, glyph.xMin)
+
+    logger.info(
+        "阿拉伯数字字宽统一 %d（%s）", uniform, "、".join(moved) or "各字原本同宽"
+    )
+
+
 def apply_donor_transform(
     font: TTFont,
     donor_path: Path,
@@ -989,6 +1044,9 @@ def apply_donor_transform(
         adopted_comma_done = redraw(adopted_comma, transform_comma)
         adopted_han_done = redraw(adopted_han, transform_han)
         adopted_latin_done = redraw(adopted_latin, transform_latin)
+
+        # 数字在 redraw 之后统一字宽：最宽的那个（Gowun 的 540）作准，窄的那个右移一半差值。
+        unify_digit_advances(font, donor, donor_cmap, scale, logger)
 
         # 拉丁带附标复合字：基字已换成供体，附标位移还是基底那一套，按供体自己的
         # 关系重排并展平。必须在全部 redraw 之后，否则重排的是旧轮廓。

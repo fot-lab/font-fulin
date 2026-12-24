@@ -56,6 +56,8 @@ advance'   = round(Gowun advance × scale)
 lsb        = 缩放后字形的 xMin（必须与 xMin 一致，否则 FreeType 会按 lsb 平移位图）
 ```
 
+阿拉伯数字在这一步之后再走一次字宽统一：`DIGIT_CODEPOINTS`（U+0030–0039）取十个数字里最宽的供体 advance，`advance = round(最宽 advance × scale)`；自身字宽更窄的那个右移 `(统一字宽 − 自身字宽) / 2`，位移量由两端 advance 换算得到，供体自带的左右承边不对称随之保留。
+
 | 锚点 | 落点 | dy | 作用对象 |
 |---|---|---|---|
 | 韩文（지） | 지 U+C9C0 的墨迹底边 = 汉字底边 −107 | −86.271 | 韩文音节 |
@@ -85,7 +87,7 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 | U+3000 全角空格 | 1000 | 1000（未动） |
 | `sCapHeight` / `sxHeight` | 637 / 452（Alegreya） | 711 / 489（Gowun H / x） |
 
-1,227 个采纳码位逐个核对：`advance` 全部等于 `round(Gowun advance × 0.942214)`，`lsb` 全部等于 xMin，包围盒与「Gowun 包围盒 × scale + dy」一致（0 例外），无空轮廓（除 7 个空白字符），`glyf` 指令为 0。基底已有的 665 个码位全部与旧成品不同，证明确实是替换而非保留。
+1,227 个采纳码位逐个核对：`advance` 全部等于 `round(Gowun advance × 0.942214)`（0–9 十个数字按最宽的那个统一），`lsb` 全部等于 xMin，包围盒与「Gowun 包围盒 × scale + dy」一致（0 处偏差），无空轮廓（除 7 个空白字符），`glyf` 指令为 0。基底已有的 665 个码位全部与旧成品不同，证明确实是替换而非保留。
 
 补 ChillKai 后的第二轮（`tmp/semifang-numath/dist/`，同样 TTF 直抽，当时两个 ChillKai 开关全开；数学运算符后来改由 STIX Two Math 整区提供，见「第四来源」）：
 
@@ -113,7 +115,7 @@ zhuque 把 U+2026（…，基线上的省略号）与 U+22EF（⋯，居中省�
 | 制表符 ─ │ ┌ | 缺 | 942 | 不占一个字，横竖线无法首尾相接；开 `--chillkai-gentium-symtab` 后为 1000 且按 em 对齐 |
 | 拉丁大写 A | 584 | 641 | 随 Gowun 侧宽 |
 | 拉丁小写 a | 466 | 466 | 恰好相同（Gowun 495 × 0.9422） |
-| 数字 0 / 1 | 537 / 314 | 509 / 424 | 不再是等高窄数字，随 Gowun 比例 |
+| 数字 0 / 1 | 537 / 314 | 509 / 509（`1` 由 424 补齐到同一字宽） | 十个数字等高、等宽，`1` 的墨迹按字宽之差右移一半 |
 | ASCII 标点 . , ! + | 305/294/285/506 | 273/273/283/612 | 全部随 Gowun |
 
 ## GSUB：剪掉会切回 Alegreya 的替换
@@ -217,7 +219,7 @@ Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` �
 2. `_donor_params()`：从源字体重算 `scale`（韩文体高 = 0.99 × 汉字体高）、供体自身拉丁基线 `baseline`，以及四个锚点的落点——`offset_hangul`（지 底贴汉字底）、`offset_han`（表意标点按韩文底边中位贴汉字底）、`offset_comma`（逗号底贴分号底）、`offset_latin`（供体基线落到 zhuque 自己的拉丁基线）。
 3. `resolve_gowun_source()` / `compile_gowun_regular()`：zip → 解压 → 编 Regular 实例 → donor TTF（`build/.../inputs/GowunBatang-Regular.ttf`）；不传 `--regular` 时走这条路。
 4. `_collect_donor_codepoints()` / `_prepare_donor_part()`：donor 子集抽「基底缺失的韩文 + 基底缺失的采纳码位」，产物缓存为 `donors/GowunBatang-Regular-adopted.ttf`，旁边 `.stamp.json` 记录 donor 身份（规则变化时须换名，缓存只看 mtime）。
-5. `apply_donor_transform()`：按四个锚点分批重绘——韩文走 `dy_hangul`，`COMMA_CODEPOINTS` 走 `dy_comma`，`HAN_ANCHOR_RANGES` 里的表意标点走 `dy_han`，西文/数字/一般符号走 `dy_latin`（四者共用 `scale` 与 `baseline`，只是基线落点不同）；`hmtx = (round(advance × scale), xMin)`；遇到一字两码位冲突时走 `_clone_glyph_for_codepoint()`。重绘后 `_verify_anchor()` 断言四个锚点都落在预期位置。
+5. `apply_donor_transform()`：按四个锚点分批重绘——韩文走 `dy_hangul`，`COMMA_CODEPOINTS` 走 `dy_comma`，`HAN_ANCHOR_RANGES` 里的表意标点走 `dy_han`，西文/数字/一般符号走 `dy_latin`（四者共用 `scale` 与 `baseline`，只是基线落点不同）；`hmtx = (round(advance × scale), xMin)`；遇到一字两码位冲突时走 `_clone_glyph_for_codepoint()`。重绘后 `unify_digit_advances()` 把 U+0030–0039 统一到最宽的那个字宽，窄的按 `(统一 − 自身) / 2` 右移，`lsb` 按新墨迹重算；随后 `_verify_anchor()` 断言四个锚点都落在预期位置。
 6. `prune_foreign_substitutions()`：按上述规则剪 GSUB。
 7. `update_latin_metrics()`：`sCapHeight`/`sxHeight` 由替换后的 `H`/`x` 重算（637/452 → 711/489）。
 8. `--simonetta` 为可选（`nargs="?"`，裸写取内置 ttx），默认不启用；启用时 Simonetta 数字在上述变换之后覆盖 U+0030–U+0039，版权串才追加 Simonetta 一段。
@@ -228,7 +230,8 @@ Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` �
 
 ## 验收
 
-- 1,227 个采纳码位全部在位；`advance == round(Gowun advance × scale)`；`lsb == xMin`；包围盒等于「Gowun 包围盒 × scale + 所属锚点的 dy」；无空轮廓；`glyf` 指令为 0。
+- 1,227 个采纳码位全部在位；`advance == round(Gowun advance × scale)`（0–9 等于统一的 `digit_uniform`）；`lsb == xMin`；包围盒等于「Gowun 包围盒 × scale + 所属锚点的 dy」；无空轮廓；`glyf` 指令为 0。
+- 数字：十个字宽都等于 `digit_uniform`；每个数字的墨迹中心相对字宽中心的偏移，等于供体同一偏移 × `scale`（±2），即位移量只由字宽之差决定。
 - 四个锚点：지 底 = 汉字底（±1），逗号底 = 分号底（±1），merge 后实测的拉丁基线 = zhuque 原来的拉丁基线（±1）。
 - 基底已有的 665 个采纳码位轮廓必须与上一版不同（证明是替换）。
 - 保护项：U+3000 仍为 1000；11,172 个韩文音节 advance 分布与上一版逐档一致；旧成品 24,148 个码位零丢失。
@@ -238,7 +241,7 @@ Gowun 源是双 master 插值文件（`Weight` 60 / 95），而 `FontCompiler` �
 - 全角 ASCII 覆盖 94/94，GB2312 非汉字缺口 290 → 70（开 `--chillkai-digits` 后 50）。
 - 开 `--chillkai-gentium-symtab` 时：U+2500–257F 覆盖 128/128、全部 advance = 1000、墨迹不越出 `−150…850` × `0…1000`；`─ │ ┼` 必须正好贴到格子四边，相邻格连线不断。
 - 制表符连通性：按 1 em 行距渲染 2×2 表后数连通域，细线 / 粗线各 1 块、双线 5 块（外圈 1 + 每格内环 4），任一线型块数变多即为断开。
-- 用 `src/FontRender` 出「西文 + 数字 + 西文标点」「全角形式」「中文标点 + 汉字混排」三组样张，重点确认中文标点收紧 15%、书名号半字宽、制表符断线、数字比例宽是否可接受。
+- 用 `src/FontRender` 出「西文 + 数字 + 西文标点」「全角形式」「中文标点 + 汉字混排」三组样张，重点确认中文标点收紧 15%、书名号半字宽、制表符断线、十个数字等宽后 `1` 的落位。
 - 采纳字形纵向范围落在 `head` 包围盒内。
 - 冻结区自洽：U+0370–03FF、U+0400–052F、U+1F00–1FFF 的每个码位与基底 zhuque 归一化一致（最大偏差 0，渲染 IoU 1.0）；同一批码位不应出现 Gowun 笔画。可复用 `tmp/probe_*` 的做法：`DecomposingRecordingPen` 取点后按「减去包围盒中心、除以最大边长」归一化比对。
 
@@ -339,7 +342,7 @@ U+3005（々）与 U+3105–3129（ㄅ–ㄩ）共 38 个码位在基底 zhuque 
 | 🄀 | `0` + `.`（该码位正名是 DIGIT ZERO FULL STOP） |
 | 🄁–🄊 | 数字 + `,`（DIGIT ZERO COMMA … DIGIT NINE COMMA） |
 
-- **advance = 各部件 advance 之和**，不做统一槽位：`1` 424、`2`–`9` 与 `0` 都是 509、`.` 与 `,` 都是 273。因此 ⒈ 的 20 个落在 697 / 782 / 1121 / 1206 / 1291 五档，🄀–🄊 落在 697 与 782 两档。
+- **advance = 各部件 advance 之和**：数字统一 509、`.` 与 `,` 都是 273。因此 ⒈–⒛ 落在 782（一位数）与 1291（两位数）两档，🄀–🄊 十个都在 782。
 - **竖直方向不缩放、不平移**：墨迹高度、笔画、字重全部继承本字体数字（顶边 643–657），句点下探 −50、逗点下探 −120，与正文 `1.` `9,` 逐格重合。
 - **命名** `uni<CP>.composed`，`lsb = xMin`；cmap 写入时跳过格式 4 子表装载不了的码位（🄀–🄊 在 BMP 之外，只进格式 12）。
 - **位置**：`_finalize_merged` 里排在 `apply_chillkai_digits()` 之前，打开后 ChillKai 那一步只剩带圈数字 ⓵–⓾（U+24F5–24FE），两组来源互不干扰。开关 `--compose-numbers` 默认关闭，CI 打开；`--chillkai-digits` 仍默认打开。
@@ -351,7 +354,7 @@ U+3005（々）与 U+3105–3129（ㄅ–ㄩ）共 38 个码位在基底 zhuque 
 | 项 | 值 |
 |---|---|
 | 尺子 | 数字 1（U+0031），两边都量它的墨迹高 |
-| 成品 数字 1 | 墨迹 66…377 × −12…648，高 660 |
+| 成品 数字 1 | 墨迹 109…420 × −12…648，高 660（按统一字宽右移后的位置） |
 | STIX 数字 1 | 墨迹 74…426 × 0…639，高 639 |
 | scale | 660 / 639 = 1.032864 |
 | dy | 648 − 639 × 1.032864 = −12（顶边对齐） |
