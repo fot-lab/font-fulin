@@ -14,6 +14,8 @@
 | [gap-fill.md](gap-fill.md) | `probe_gap_fill.py` | 一批缺字在多个候选字体里谁有、advance 达不达标 |
 | [symtab-verify.md](symtab-verify.md) | `verify_symtab.py` | 制表符区验收：覆盖、advance、带心、出界、粗细、连通性 |
 | [glyph-height.md](glyph-height.md) | `probe_glyph_height.py` | 按字符集 / 区块 / 手挑字符量 bbox 与 advance 分布 |
+| [digit-metrics.md](digit-metrics.md) | `probe_digit_metrics.py` | 数字的 advance / 墨迹框 / 墨迹偏移，与供体换算值并排，另查 GSUB 数字特性 |
+| [workflow-gates.md](workflow-gates.md) | `verify_workflow_gates.py` | 把 workflow 里内嵌的门禁片段抽出来在本地复跑 |
 | [extract-face.md](extract-face.md) | `extract_face.py` | 从 TTC / OTC 抽出单个字面另存 |
 
 ## 新增手册的写法

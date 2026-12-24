@@ -65,6 +65,11 @@
 
 - `probe_glyph_height.py` 新增取样范围：`--chars` / `--codepoints` / `--range` / `--set`（复用 `coverage_core` 的编码集定义）/ `--by-block`（按区块分组各出一张表），并单列「指定码位里字体没有的」。统计量不变，仍是 bbox 与 advance 的 count / 范围 / mean / median / mode / p10–p90。
 - `probe_vertical_bands.py` 管按字符类别的纵向 band 与两字体之间的变换反解（`--derive`），`compare_bbox.py` 管逐字 bbox 与变换后理论值核对。三者分工写在 [`manuals/glyph-height.md`](../../src/ToolAnalyze/manuals/glyph-height.md)。
+- `probe_digit_metrics.py` 专管数字：逐码位列 advance、`lsb`、墨迹框、墨宽，以及「墨迹中心 − advance/2」这个偏移；`--donor` 并排供体原值与 `× scale` 后的换算偏移（scale 由 `--base` 走构建脚本的 `_donor_params()` 反算，或 `--scale` 直接给），`--figures` 另查 GSUB 九个数字特性里仍指向数字的替换与 `.tf/.osf` 变体的 advance。统一字宽的判据是「等宽 + 偏移等于供体换算值」，可以逐码位核对。见 [`manuals/digit-metrics.md`](../../src/ToolAnalyze/manuals/digit-metrics.md)。
+
+**门禁复跑**
+
+- `verify_workflow_gates.py`：把 workflow 步骤内 `python - <<'PY'` 的片段按步骤抽到 `tmp/gates/`，`--replace OLD=NEW` 改产物路径后在本地执行，逐段给通过 / 失败。CI 门禁写进 YAML 之后，本机即可复核；依赖前序 shell 动作（`mkdir`、下载 artifact）的片段需要人工备好环境再跑。见 [`manuals/workflow-gates.md`](../../src/ToolAnalyze/manuals/workflow-gates.md)。
 
 **缺口归因**
 
