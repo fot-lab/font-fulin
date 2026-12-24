@@ -17,7 +17,7 @@
 
 - 区块表来自 `data/Blocks-16.0.0.txt`（Unicode 16.0.0 Blocks.txt 原样落盘），覆盖 BMP、SMP、SIP、TIP、SSP、私用区与全部 CJK 扩展 A–I，不再维护手写子集。
 - `data/` 同时保存数据来源的许可与版权声明原件：`www.unicode.org_terms_of_use.html`、`www.unicode.org_copyright.html`（两地址当前返回同一份 Terms of Use 页面）。
-- 编码集按「地区 / 标准族」组织：GB 2312 / GBK / GB 18030（双字节 / 四字节 / 全量）、Big5 / Big5-HKSCS / CP950、JIS X 0201 / 0208 / 0212 / 0213、Shift_JIS / Shift_JIS-2004、EUC-JP / EUC-JIS-2004、KS X 1001 / EUC-KR / CP949 / Johab、ISO 8859 全系、Windows-1250–1258、KOI8-R/U、DOS 代码页、Mac 系列、TIS-620 / CP874 / Windows-1258。枚举方式是把候选字节序列交给 Python 解码器，能解码出的字符集合就是分母。
+- 编码集按「地区 / 标准族」组织：GB 2312 / GBK / GB 18030（双字节 / 四字节 / 全量）、Big5 / Big5-HKSCS / CP950、JIS X 0201 / 0208 / 0212 / 0213、Shift_JIS / Shift_JIS-2004、EUC-JP / EUC-JIS-2004、KS X 1001 / EUC-KR / CP949 / Johab、ISO 8859 全系、Windows-1250–1258、KOI8-R/U、DOS 代码页、Mac 系列、TIS-620 / CP874 / Windows-1258。枚举方式是把候选字节序列交给 Python 解码器，能解码出的字符集合就是分母。没有对应编解码器的一类标准（通用规范汉字表、IICore）按 `data/` 下的码位清单统计：`ListSpec` 记文件名与级别列，清单每行「码位 + 级别」，`TGH` / `TGH-1/2/3`、`IICore` / `IICore-A/B/C` 由此定义，`--set` 里与编码集同名使用。
 - 运行环境没有编解码器的标准（VISCII、TCVN 5712、CNS 11643、ISCII）在 `--list` 里明确标注，不伪造覆盖率。
 - 覆盖率给两种分母：`span`（区块完整码位，含未分配）与 `assigned`（运行环境 `unicodedata` 已分配的码位）。后者随 Python 的 UCD 版本变化，比运行环境新的区块显示「—」。
 - 国标三套的分母是 7,445 / 21,791 / 1,111,936。GB 18030 的四字节区覆盖全部 Unicode（含未分配与私用区），行尾覆盖率天然极低，看缺字拆分比看百分比有意义，因此 `--missing` 会把缺口按「汉字 / 非汉字」和区块拆开。
@@ -63,7 +63,7 @@
 
 **字形度量统计**
 
-- `probe_glyph_height.py` 新增取样范围：`--chars` / `--codepoints` / `--range` / `--set`（复用 `coverage_core` 的编码集定义）/ `--by-block`（按区块分组各出一张表），并单列「指定码位里字体没有的」。统计量不变，仍是 bbox 与 advance 的 count / 范围 / mean / median / mode / p10–p90。
+- `probe_glyph_height.py` 新增取样范围：`--chars` / `--codepoints` / `--range` / `--set`（复用 `coverage_core` 的编码集与码位清单定义）/ `--by-block`（按区块分组各出一张表），并单列「指定码位里字体没有的」。统计量不变，仍是 bbox 与 advance 的 count / 范围 / mean / median / mode / p10–p90。
 - `probe_vertical_bands.py` 管按字符类别的纵向 band 与两字体之间的变换反解（`--derive`），`compare_bbox.py` 管逐字 bbox 与变换后理论值核对。三者分工写在 [`manuals/glyph-height.md`](../../src/ToolAnalyze/manuals/glyph-height.md)。
 - `probe_digit_metrics.py` 专管数字：逐码位列 advance、`lsb`、墨迹框、墨宽，以及「墨迹中心 − advance/2」这个偏移；`--donor` 并排供体原值与 `× scale` 后的换算偏移（scale 由 `--base` 走构建脚本的 `_donor_params()` 反算，或 `--scale` 直接给），`--figures` 另查 GSUB 九个数字特性里仍指向数字的替换与 `.tf/.osf` 变体的 advance。统一字宽的判据是「等宽 + 偏移等于供体换算值」，可以逐码位核对。见 [`manuals/digit-metrics.md`](../../src/ToolAnalyze/manuals/digit-metrics.md)。
 

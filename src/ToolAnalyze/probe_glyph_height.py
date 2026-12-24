@@ -265,7 +265,7 @@ def _collect_codepoints(args) -> list[int] | None:
     if args.set:
         keys = coverage_core.resolve_encoding_keys(args.set)
         wanted = set(keys or [])
-        for spec in coverage_core.ENCODINGS:
+        for spec in coverage_core.STANDARD_SETS:
             if spec.key in wanted:
                 cps.update(coverage_core.charset_for(spec))
     if not cps:
@@ -299,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--range", nargs="+", dest="ranges", default=None,
                         help="码位区间，如 2500-257F，可重复")
     parser.add_argument("--set", nargs="+", default=None,
-                        help="按编码集取字，如 GB2312 GBK；名字见 coverage_core.ENCODINGS")
+                        help="按编码集取字，如 GB2312 GBK TGH IICore；名字见 coverage_core.STANDARD_SETS")
     parser.add_argument("--by-block", action="store_true",
                         help="按 Unicode 区块分组，各出一张统计表")
     parser.add_argument("--json", action="store_true", help="JSON 输出")

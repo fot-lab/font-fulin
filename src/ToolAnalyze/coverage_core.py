@@ -22,6 +22,10 @@
 
 双字节/多字节编码集也按同一矩阵输出：逐个字节对（GB18030 的 4 字节区逐四元组）
 喂给 Python 解码器，得到的字符集合才是分母。
+
+没有对应编解码器的标准（IICore、通用规范汉字表）按「码位清单」处理：
+``data/`` 下的清单文件每行一个码位，可选一列级别（IICore 的 A/B/C、
+通用规范汉字表的 1/2/3），``ListSpec`` 用 ``level`` 取某一级，留空取全表。
 """
 
 from __future__ import annotations
@@ -569,6 +573,22 @@ class EncodingSpec:
     expensive: bool = False
 
 
+@dataclass(frozen=True)
+class ListSpec:
+    """码位清单型标准：没有编解码器，字符集合直接取自 ``data/`` 下的清单文件。
+
+    ``file`` 为清单文件名；``level`` 取清单里的级别列（IICore 的 A/B/C、
+    通用规范汉字表的 1/2/3），留空表示整表。
+    """
+
+    key: str
+    name: str
+    group: str
+    file: str
+    level: str = ""
+    expensive: bool = False
+
+
 # 分组名用于文本表与 CSV 的 group 列，按「地区 / 标准族」组织
 G_LATIN = "西欧 / 拉丁"
 G_CENTRAL = "中欧 / 东欧"
@@ -580,6 +600,8 @@ G_ARABIC = "阿拉伯"
 G_SOUTH = "南欧 / 北欧"
 G_THAI = "泰国 / 越南"
 G_CN = "中文（GB 系）"
+G_CN_STD = "中文（规范字表）"
+G_INTL = "国际（汉字集）"
 G_TW = "中文（Big5 系）"
 G_JP = "日文"
 G_KR = "韩文"
@@ -674,10 +696,39 @@ ENCODINGS: Tuple[EncodingSpec, ...] = (
 )
 
 ENCODING_BY_KEY: Dict[str, EncodingSpec] = {spec.key: spec for spec in ENCODINGS}
-CJK_ENCODING_KEYS: Tuple[str, ...] = tuple(
-    spec.key for spec in ENCODINGS if spec.group in (G_CN, G_TW, G_JP, G_KR)
+
+# ---- 码位清单型标准（无编解码器，按清单文件统计）
+LIST_SETS: Tuple[ListSpec, ...] = (
+    ListSpec("TGH", "通用规范汉字表（2013，8105 字）", G_CN_STD, "TGH-2013.txt"),
+    ListSpec("TGH-1", "通用规范汉字表 一级字表（3500 字）", G_CN_STD, "TGH-2013.txt", level="1"),
+    ListSpec("TGH-2", "通用规范汉字表 二级字表（3000 字）", G_CN_STD, "TGH-2013.txt", level="2"),
+    ListSpec("TGH-3", "通用规范汉字表 三级字表（1605 字）", G_CN_STD, "TGH-2013.txt", level="3"),
+    ListSpec("IICore", "IICore 国际表意文字核心（9810 字）", G_INTL, "IICore-18.0.0.txt"),
+    ListSpec("IICore-A", "IICore A 级（7772 字）", G_INTL, "IICore-18.0.0.txt", level="A"),
+    ListSpec("IICore-B", "IICore B 级（417 字）", G_INTL, "IICore-18.0.0.txt", level="B"),
+    ListSpec("IICore-C", "IICore C 级（1621 字）", G_INTL, "IICore-18.0.0.txt", level="C"),
 )
-# 本环境没有对应编解码器、暂无法枚举码位的标准
+
+# 编码集与码位清单集统一参与统计；输出顺序按分组排：TGH 接在 GB 系之后，
+# IICore 单列一组排在最后。
+def _ordered_standard_sets() -> Tuple[EncodingSpec | ListSpec, ...]:
+    out: List[EncodingSpec | ListSpec] = []
+    for spec in ENCODINGS:
+        out.append(spec)
+        if spec.key == "GB18030":
+            out.extend(LIST_SETS[:4])
+    out.extend(LIST_SETS[4:])
+    return tuple(out)
+
+
+STANDARD_SETS: Tuple[EncodingSpec | ListSpec, ...] = _ordered_standard_sets()
+SPEC_BY_KEY: Dict[str, EncodingSpec | ListSpec] = {spec.key: spec for spec in STANDARD_SETS}
+CJK_ENCODING_KEYS: Tuple[str, ...] = tuple(
+    spec.key
+    for spec in STANDARD_SETS
+    if spec.group in (G_CN, G_CN_STD, G_INTL, G_TW, G_JP, G_KR)
+)
+# 本环境没有对应编解码器、又未附码位清单的标准
 UNSUPPORTED_STANDARDS: Tuple[str, ...] = (
     "VISCII（越南文）",
     "TCVN 5712 / VSCII（越南文）",
@@ -749,12 +800,39 @@ def _gb18030_quad_charset() -> Tuple[int, ...]:
     return tuple(sorted(chars))
 
 
-def charset_for(spec: EncodingSpec) -> Tuple[int, ...]:
+@lru_cache(maxsize=None)
+def _list_charset(filename: str, level: str) -> Tuple[int, ...]:
+    """读取 ``data/`` 下的码位清单。每行：码位 [级别] [原值]，``#`` 起注释。"""
+    path = DATA_DIR / filename
+    if not path.exists():
+        raise SystemExit(f"码位清单缺失：{path}")
+    chars = set()
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        text = line.split("#", 1)[0].strip()
+        if not text:
+            continue
+        fields = text.split()
+        raw = fields[0]
+        try:
+            cp = int(raw[2:], 16) if raw.upper().startswith("U+") else int(raw, 16)
+        except ValueError:
+            raise SystemExit(f"{path}:{lineno} 码位无法解析：{raw}")
+        if level and (len(fields) < 2 or fields[1] != level):
+            continue
+        chars.add(cp)
+    if not chars:
+        raise SystemExit(f"{path} 中没有级别为 {level} 的码位")
+    return tuple(sorted(chars))
+
+
+def charset_for(spec: EncodingSpec | ListSpec) -> Tuple[int, ...]:
     """返回编码集可解码出的全部字符码位（按码位升序）。
 
     GB 18030 的四字节区按双字节区 ∪ 四字节区计算；EUC-JP / JIS X 0213 等由
-    多段（含 SS2 前缀）拼成。
+    多段（含 SS2 前缀）拼成；码位清单型标准直接读清单文件。
     """
+    if isinstance(spec, ListSpec):
+        return _list_charset(spec.file, spec.level)
     if spec.custom == "jis0201":
         return _jis0201_charset()
     if spec.parts:
@@ -776,17 +854,25 @@ def resolve_encoding_keys(keys: Optional[Iterable[str]]) -> Optional[List[str]]:
         key = raw.strip()
         if not key:
             continue
-        if key not in ENCODING_BY_KEY:
+        if key not in SPEC_BY_KEY:
             normalized = re.sub(r"[^0-9a-z]", "", key.lower())
-            hits = [s.key for s in ENCODINGS if re.sub(r"[^0-9a-z]", "", s.key.lower()) == normalized]
+            hits = [s.key for s in STANDARD_SETS if normalized and re.sub(r"[^0-9a-z]", "", s.key.lower()) == normalized]
             if not hits:
-                hits = [s.key for s in ENCODINGS if normalized and normalized in re.sub(r"[^0-9a-z]", "", s.name.lower())]
+                hits = [s.key for s in STANDARD_SETS if key == s.name.split("（")[0].strip()]
+            if not hits:
+                hits = [s.key for s in STANDARD_SETS if key in s.name]
+            if not hits:
+                hits = [
+                    s.key
+                    for s in STANDARD_SETS
+                    if normalized and normalized in re.sub(r"[^0-9a-z]", "", s.name.lower())
+                ]
             if not hits:
                 raise SystemExit(f"未知编码集：{raw}（用 --list 查看）")
             out.extend(hits)
         else:
             out.append(key)
-    return [s.key for s in ENCODINGS if s.key in set(out)]
+    return [s.key for s in STANDARD_SETS if s.key in set(out)]
 
 
 # ---------------------------------------------------------------- 报告
@@ -817,7 +903,7 @@ class BlockCoverage:
 
 @dataclass
 class EncodingCoverage:
-    spec: EncodingSpec
+    spec: EncodingSpec | ListSpec
     total: int
     covered: int
     samples: List[str] = field(default_factory=list)
@@ -1064,7 +1150,7 @@ def build_encodings(
     collect_missing: bool = False,
 ) -> List[EncodingCoverage]:
     wanted_keys = None if keys is None else set(keys)
-    selected = [spec for spec in ENCODINGS if wanted_keys is None or spec.key in wanted_keys]
+    selected = [spec for spec in STANDARD_SETS if wanted_keys is None or spec.key in wanted_keys]
     output: List[EncodingCoverage] = []
     for spec in selected:
         charset = charset_for(spec)
@@ -1118,7 +1204,7 @@ def char_repr(cp: int) -> str:
     return char
 
 
-def encoding_gap(code_map: Dict[int, str], spec: EncodingSpec) -> dict:
+def encoding_gap(code_map: Dict[int, str], spec: EncodingSpec | ListSpec) -> dict:
     """返回某个编码集的完整缺口：缺字码位、汉字/非汉字拆分、按区块计数。"""
     charset = charset_for(spec)
     missing = [cp for cp in charset if cp not in code_map]
@@ -1143,7 +1229,7 @@ def encoding_gap(code_map: Dict[int, str], spec: EncodingSpec) -> dict:
 def write_gap_csv(
     path: Path,
     code_map: Dict[int, str],
-    specs: Sequence[EncodingSpec],
+    specs: Sequence[EncodingSpec | ListSpec],
     limit: int = 0,
 ) -> List[dict]:
     """把若干编码集的完整缺字清单写成一张 CSV（UTF-8 BOM），返回各集汇总。

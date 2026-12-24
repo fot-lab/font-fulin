@@ -10,6 +10,9 @@ A–I、Emoji、古文字等全部 338 个区块；编码集按「地区 / 标�
 - 日文：JIS X 0201 / 0208 / 0212 / 0213、Shift_JIS、Shift_JIS-2004、
   EUC-JP、EUC-JIS-2004
 - 韩文：KS X 1001、EUC-KR、CP949（UHC）、Johab
+- 汉字规范字表 / 国际汉字集（码位清单型，无编解码器）：通用规范汉字表
+  （全表 8105 字，含一级 / 二级 / 三级）、IICore 国际表意文字核心
+  （9810 字，含 A / B / C 级）
 - 西欧 / 中欧 / 东欧 / 西里尔 / 希腊 / 土耳其 / 希伯来 / 阿拉伯：
   ISO 8859 全系、Windows-1250–1258、KOI8-R/U、CP437/850/852/866、
   Mac Roman/Cyrillic/Greek/Latin-2/Turkish/Icelandic
@@ -35,10 +38,14 @@ A–I、Emoji、古文字等全部 338 个区块；编码集按「地区 / 标�
   .venv/Scripts/python.exe src/ToolAnalyze/probe_coverage.py \
       font.ttf --gb --missing tmp/gb-gaps.csv
 
+  .venv/Scripts/python.exe src/ToolAnalyze/probe_coverage.py \
+      font.ttf --set TGH,TGH-1,IICore --missing tmp/han-std-gaps.csv
+
 参数：
   --only PATTERNS   只统计匹配的区块：key、Unicode 区块名、或名称子串，
                     逗号分隔；例如 CJKUnified,Extension-B,Emoji
-  --set KEYS        只统计指定编码集（逗号分隔，见 --list）
+  --set KEYS        只统计指定编码集（逗号分隔，见 --list）；码位清单型标准
+                    同样走 --set，如 TGH,TGH-1,IICore,IICore-A
   --gb              等价于 --set GB2312,GBK,GB18030，一次给出国标三套覆盖率
   --all-sets        统计全部编码集（含较慢的 GB18030 四字节全量）
   --no-sets         跳过编码集统计
@@ -72,10 +79,11 @@ from coverage_core import (
     BLOCKS,
     CJK_BLOCK_KEYS,
     CJK_ENCODING_KEYS,
-    ENCODING_BY_KEY,
-    ENCODINGS,
+    SPEC_BY_KEY,
+    STANDARD_SETS,
     UNSUPPORTED_STANDARDS,
     CoverageReport,
+    ListSpec,
     analyze,
     encoding_gap,
     resolve_block_patterns,
@@ -209,13 +217,15 @@ def print_list(preset: str) -> None:
             print(f"{block.key:<26}{block.name:<52}U+{block.start:04X}-U+{block.end:04X}  ({block.span} 码位)")
         print()
     current_group = None
-    for spec in ENCODINGS:
+    for spec in STANDARD_SETS:
         if preset == "cjk" and spec.key not in CJK_ENCODING_KEYS:
             continue
         if spec.group != current_group:
             current_group = spec.group
             print(f"[{current_group}]")
         note = "（较慢，需 --all-sets 或显式 --set）" if spec.expensive else ""
+        if isinstance(spec, ListSpec):
+            note = f"（码位清单 {spec.file}{'，' + spec.level + ' 级' if spec.level else ''}）"
         print(f"  {spec.key:<22}{spec.name}{note}")
     print()
     print("暂不支持（运行环境无对应编解码器，无法枚举码位）：")
@@ -237,8 +247,8 @@ def _resolve_encoding_selection(args, preset: str) -> Optional[List[str]]:
     if preset == "gb" and not args.all_sets:
         return list(GB_KEYS)
     if preset == "cjk" and not args.all_sets:
-        return [key for key in CJK_ENCODING_KEYS if not ENCODING_BY_KEY[key].expensive]
-    return [spec.key for spec in ENCODINGS if args.all_sets or not spec.expensive]
+        return [key for key in CJK_ENCODING_KEYS if not SPEC_BY_KEY[key].expensive]
+    return [spec.key for spec in STANDARD_SETS if args.all_sets or not spec.expensive]
 
 
 def render_gap_summary(report: CoverageReport) -> None:

@@ -21,7 +21,7 @@
 | `--chars 及充关` | 这些字符 |
 | `--codepoints 3005 3105` | 这些码位（十六进制，也认 `U+3005`） |
 | `--range 2500-257F` | 码位区间 |
-| `--set GB2312 GBK` | 编码集，名字复用 `coverage_core.ENCODINGS` |
+| `--set GB2312 GBK` | 编码集或码位清单型标准，名字复用 `coverage_core.STANDARD_SETS`（如 `TGH IICore`） |
 | `--by-block` | 把上述集合按 Unicode 区块拆开，各出一张表 |
 
 多个参数可叠加（并集）。指定了集合时，报告里多一行「指定码位里字体没有的」，缺失不再混进

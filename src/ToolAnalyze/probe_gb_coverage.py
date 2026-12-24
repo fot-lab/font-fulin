@@ -20,12 +20,16 @@
   .venv/Scripts/python.exe src/ToolAnalyze/probe_gb_coverage.py \
       font.ttf --missing tmp/gb-gaps.csv --json tmp/gb-coverage.json
 
+  .venv/Scripts/python.exe src/ToolAnalyze/probe_gb_coverage.py \
+      font.ttf --set TGH,IICore --missing tmp/han-std-gaps.csv
+
 参数（与 probe_coverage.py 共用，常用）：
 
   --missing PATH    导出完整缺字清单 CSV，并打印「汉字 / 非汉字」缺口拆分
   --missing-limit N 每套最多导出 N 条，0 为全部（GB 18030 全量约 108 万条）
   --sample N        缺字样例数，默认 4
-  --set KEYS        改成其它编码集（如 GB2312,GBK）
+  --set KEYS        改成其它编码集（如 GB2312,GBK；或 TGH,TGH-1,IICore 这类
+                    码位清单型标准）
   --all-blocks      顺带打印全部 Unicode 区块表
   --all-sets        统计全部编码集
   -o, --csv PATH    导出区块/编码矩阵 CSV
